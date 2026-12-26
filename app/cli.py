@@ -7,6 +7,7 @@ Examples
     python -m app.cli library-search "forest birds" --kind ambient
     python -m app.cli analyze demo.mp4 --project demo.aadproj
     python -m app.cli design demo.aadproj --preset cinematic --mode director
+    python -m app.cli approve demo.aadproj --all          (or --approve ID1,ID2 --reject ID3)
     python -m app.cli export demo.aadproj --out exports --zip
     python -m app.cli pipeline demo.mp4 --out exports --preset documentary
 """
@@ -115,13 +116,61 @@ def cmd_design(args) -> int:
     design = mgr.generate_design(preset_id=args.preset, mode=args.mode, progress=_progress(not args.quiet))
     print(f"Design: preset={design.preset_id} mode={design.mode} clips={len(design.clips)}")
     for clip in sorted(design.clips, key=lambda c: (c.track, c.start)):
-        print(f"  {clip.track} {clip.start:6.2f}–{clip.end:6.2f}s {clip.status:8s} {clip.gain_db:+5.1f} dB  {clip.name}  — {clip.reason[:90]}")
+        print(f"  {clip.track} {clip.id} {clip.start:6.2f}–{clip.end:6.2f}s {clip.status:8s} {clip.gain_db:+5.1f} dB  {clip.name}  — {clip.reason[:90]}")
     if design.notes:
         print("Notes:")
         for note in design.notes:
             print("  -", note)
     mgr.save_project()
     print(f"Project saved: {mgr.file_path}")
+    proposed = sum(1 for c in design.clips if c.status == "proposed")
+    if proposed:
+        print(f"Director mode: {proposed} recommendation(s) are awaiting approval and will NOT be rendered until approved.")
+        print(f"  Approve all : python -m app.cli approve \"{mgr.file_path}\" --all")
+        print(f"  Or per clip : python -m app.cli approve \"{mgr.file_path}\" --approve ID1,ID2 --reject ID3")
+    return 0
+
+
+def cmd_approve(args) -> int:
+    """Approve / reject Director-mode recommendations from the command line."""
+    from app.core.models import find_clip
+
+    mgr = _manager()
+    mgr.open_project(args.project)
+    design = mgr.project.design
+    if design is None:
+        print("Error: the project has no sound design yet. Run 'design' first.", file=sys.stderr)
+        return 2
+    changed = 0
+    if args.all:
+        changed += mgr.approve_all_proposed()
+    decisions: dict[str, bool] = {}
+    unknown: list[str] = []
+    for raw in (args.approve or "").split(","):
+        clip_id = raw.strip()
+        if clip_id:
+            if find_clip(design, clip_id) is None:
+                unknown.append(clip_id)
+            else:
+                decisions[clip_id] = True
+    for raw in (args.reject or "").split(","):
+        clip_id = raw.strip()
+        if clip_id:
+            if find_clip(design, clip_id) is None:
+                unknown.append(clip_id)
+            else:
+                decisions[clip_id] = False
+    if decisions:
+        changed += mgr.apply_director_decisions(decisions)
+    if unknown:
+        print("Warning: unknown clip id(s): " + ", ".join(unknown), file=sys.stderr)
+    mgr.save_project()
+    approved = sum(1 for c in mgr.project.design.clips if c.status == "approved")
+    proposed = sum(1 for c in mgr.project.design.clips if c.status == "proposed")
+    rejected = sum(1 for c in mgr.project.design.clips if c.status == "rejected")
+    print(f"Director decisions applied: {changed} clip(s) changed | approved={approved} proposed={proposed} rejected={rejected}")
+    if proposed:
+        print("Note: proposed clips are NOT rendered. Approve them (--all or --approve IDS) or reject them before export.")
     return 0
 
 
@@ -161,6 +210,13 @@ def cmd_qc(args) -> int:
 def cmd_export(args) -> int:
     mgr = _manager()
     mgr.open_project(args.project)
+    if mgr.project.design is not None:
+        proposed = sum(1 for c in mgr.project.design.clips if c.status == "proposed")
+        if proposed:
+            print(
+                f"Warning: {proposed} proposed clip(s) are awaiting a Director-mode decision and will NOT be rendered. "
+                "Run 'approve <project> --all' (or --approve IDS) first to include them."
+            )
     options = ExportOptions(
         include_stems=not args.no_stems,
         include_assets=not args.no_assets,
@@ -190,6 +246,18 @@ def cmd_pipeline(args) -> int:
     print(f"[2/4] Analysis complete: {len(analysis.scenes)} scene(s), mode={analysis.provider_info.get('mode')}, transcript segments={len(analysis.transcript)}")
     design = mgr.generate_design(preset_id=args.preset, mode=args.mode, progress=_progress(not args.quiet))
     print(f"[3/4] Sound design generated: {len(design.clips)} clip(s) ({design.stats.get('music_clips')} music, {design.stats.get('sfx_clips')} sfx, {design.stats.get('ambient_clips')} ambient)")
+    proposed = sum(1 for c in design.clips if c.status == "proposed")
+    if args.mode == "director" and proposed and not args.approve_all:
+        project_path = mgr.save_project(out_dir / f"{safe_filename(mgr.project.name, 'project')}.aadproj")
+        print(f"      Director mode: {proposed} recommendation(s) are awaiting review — export skipped so nothing is rendered unapproved.")
+        print(f"      Review/approve, then export:")
+        print(f"        python -m app.cli approve \"{project_path}\" --all")
+        print(f"        python -m app.cli export \"{project_path}\" --out \"{out_dir}\"")
+        print("      (or re-run this pipeline with --approve-all to accept every recommendation automatically)")
+        return 0
+    if args.mode == "director" and proposed and args.approve_all:
+        approved_count = mgr.approve_all_proposed()
+        print(f"      --approve-all: approved {approved_count} proposed recommendation(s).")
     project_path = mgr.save_project(out_dir / f"{safe_filename(mgr.project.name, 'project')}.aadproj")
     options = ExportOptions(include_zip=args.zip)
     manifest = mgr.export_package(out_dir, options, progress=_progress(not args.quiet))
@@ -333,6 +401,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(func=cmd_qc)
 
+    p = sub.add_parser("approve", help="Approve or reject Director-mode recommendations")
+    p.add_argument("project")
+    p.add_argument("--all", action="store_true", help="Approve every proposed clip")
+    p.add_argument("--approve", default=None, metavar="ID1,ID2", help="Comma-separated clip ids to approve")
+    p.add_argument("--reject", default=None, metavar="ID3,ID4", help="Comma-separated clip ids to reject")
+    p.set_defaults(func=cmd_approve)
+
     p = sub.add_parser("export", help="Export the Premiere-ready package")
     p.add_argument("project")
     p.add_argument("--out", required=True, help="Output folder")
@@ -352,6 +427,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mode", default="auto", choices=["auto", "director"])
     p.add_argument("--name", default=None)
     p.add_argument("--no-ai", action="store_true")
+    p.add_argument("--approve-all", action="store_true", help="Director mode: accept every recommendation automatically before export")
     p.add_argument("--zip", action="store_true")
     p.add_argument("--quiet", action="store_true")
     p.set_defaults(func=cmd_pipeline)

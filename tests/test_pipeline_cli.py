@@ -87,10 +87,35 @@ class PipelineCliTests(unittest.TestCase):
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("mode=director", res.stdout)
             self.assertIn("proposed", res.stdout)
+            self.assertIn("approve", res.stdout)
 
+            # unapproved Director-mode clips are not rendered: export warns but still produces a dialogue-only package
             res = run("export", str(project_file), "--out", str(tmpdir / "exports2"), "--quiet")
             self.assertEqual(res.returncode, 0, res.stderr)
             self.assertIn("Export package:", res.stdout)
+            self.assertIn("will NOT be rendered", res.stdout)
+
+            # approve every recommendation, then export again -> complete package with clean QC
+            res = run("approve", str(project_file), "--all")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("proposed=0", res.stdout)
+            res = run("export", str(project_file), "--out", str(tmpdir / "exports3"), "--quiet")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertRegex(res.stdout, r"\| QC: PASS( WITH WARNINGS)? \|")
+
+            # unknown clip ids produce a warning but do not fail
+            res = run("approve", str(project_file), "--approve", "does-not-exist")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("unknown clip id", res.stderr.lower())
+
+            # pipeline in Director mode without --approve-all stops before export and explains what to do
+            res = run("pipeline", str(video), "--out", str(tmpdir / "exports_director"), "--preset", "cinematic", "--mode", "director", "--quiet")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("awaiting review", res.stdout)
+            self.assertFalse(list((tmpdir / "exports_director").glob("*_Premiere_Package")))
+            res = run("pipeline", str(video), "--out", str(tmpdir / "exports_director_all"), "--preset", "cinematic", "--mode", "director", "--approve-all", "--quiet")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("Export complete", res.stdout)
 
             res = run("library-index", str(tmpdir / "assets"), "--kind", "sfx", "--quiet")
             self.assertEqual(res.returncode, 0, res.stderr)
