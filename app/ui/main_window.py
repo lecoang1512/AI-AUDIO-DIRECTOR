@@ -1,13 +1,13 @@
-"""Main window of the AI Audio Director desktop application.
+"""Cửa sổ chính (phiên bản đơn giản) của AI Audio Director.
 
-It wires the left/center/bottom/right panels to :class:`ProjectManager`, runs
-long operations in :class:`TaskWorker` threads and implements undo/redo, clip
-editing, Director-mode decisions, previews and export.
+Luồng chính: Import Video → Analyze Video (F5) → Generate Sound Design (F6) →
+Render Preview (F7) → Export Package (Ctrl+E).
+Chỉnh sửa: chọn clip trong bảng/timeline → sửa thông số ở panel phải;
+âm thanh gốc của video được điều khiển trong mục "Âm thanh gốc của video".
 """
 
 from __future__ import annotations
 
-import json
 import logging
 from pathlib import Path
 from typing import Any, Callable, Optional
@@ -30,19 +30,10 @@ from PySide6.QtWidgets import (
 
 from app.audio.library import LibraryError
 from app.core.config import AppConfig
-from app.core.models import (
-    STATUS_PROPOSED,
-    SoundDesign,
-    find_clip,
-    find_track,
-    from_dict,
-    to_dict,
-)
+from app.core.labels_vi import emotion_vi, env_vi
+from app.core.models import find_clip
 from app.core.project_manager import ProjectError, ProjectManager
-from app.core.undo import UndoManager
 from app.core.util import format_clock, safe_filename
-from app.engines import sound_designer
-from app.engines.quality_control import QCReport
 from app.timeline import engine as timeline_engine
 from app.ui.dialogs.export_dialog import ExportDialog
 from app.ui.dialogs.import_dialog import ImportMediaDialog
@@ -58,8 +49,7 @@ from app.version import APP_NAME, PROJECT_FILE_EXTENSION, __version__
 logger = logging.getLogger(__name__)
 
 DIALOGUE_ROLES = ("dialogue", "dialogue_processed")
-GENERATED_TRACKS = ("A3", "A4", "A5", "A6")
-QC_PLACEHOLDER = "Run **Render Preview** (F7) or **Export** to run quality control."
+QC_PLACEHOLDER = "Bấm **Render Preview** (F7) hoặc **Export** để chạy kiểm tra chất lượng (QC)."
 AUDIO_FILE_FILTER = "Audio files (*.wav *.mp3 *.flac *.ogg *.opus *.m4a *.aac *.aiff *.wma);;All files (*)"
 VIDEO_FILE_FILTER = "Video files (*.mp4 *.mov *.mkv *.avi *.webm *.m4v *.ts *.wmv);;All files (*)"
 
@@ -70,17 +60,15 @@ class MainWindow(QMainWindow):
         self.config = config or AppConfig.load()
         self.config.ensure_dirs()
         self.manager = ProjectManager(self.config)
-        self.undo = UndoManager()
         self.audio_preview = AudioPreview(self)
         self._worker: Optional[TaskWorker] = None
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._qc_md_text = QC_PLACEHOLDER
-        self._pending_generate_before = ""
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1560, 960)
-        self.setMinimumSize(1180, 760)
+        self.resize(1500, 980)
+        self.setMinimumSize(1240, 840)
 
         self._build_actions()
         self._build_menu()
@@ -109,11 +97,9 @@ class MainWindow(QMainWindow):
         self.act_save_as = self._make_action("Save Project As…", self._on_save_as, "Ctrl+Shift+S")
         self.act_import = self._make_action("Import Video…", self._on_import_video, "Ctrl+I", "Import the video to design sound for")
         self.act_analyze = self._make_action("Analyze Video", self._on_analyze, "F5", "Detect scenes, visuals, dialogue and emotions")
-        self.act_generate = self._make_action("Generate Sound Design", self._on_generate, "F6", "Generate music, SFX, ambience and voice settings")
+        self.act_generate = self._make_action("Generate Sound Design", self._on_generate, "F6", "Build music, SFX, ambience and voice settings")
         self.act_render_preview = self._make_action("Render Preview", self._on_render_preview, "F7", "Render the mix, run QC and preview it with the video")
         self.act_export = self._make_action("Export Package…", self._on_export, "Ctrl+E", "Export the Premiere-ready package")
-        self.act_undo = self._make_action("Undo", self._on_undo, "Ctrl+Z")
-        self.act_redo = self._make_action("Redo", self._on_redo, "Ctrl+Y")
         self.act_settings = self._make_action("Settings…", self._on_settings, "Ctrl+,", "AI providers, models and paths")
         self.act_about = self._make_action("About", self._on_about)
         self.act_quit = self._make_action("Quit", self.close, "Ctrl+Q")
@@ -129,9 +115,6 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction(self.act_quit)
         edit_menu = bar.addMenu("&Edit")
-        edit_menu.addAction(self.act_undo)
-        edit_menu.addAction(self.act_redo)
-        edit_menu.addSeparator()
         edit_menu.addAction(self.act_settings)
         sound_menu = bar.addMenu("&Sound Design")
         sound_menu.addAction(self.act_analyze)
@@ -156,9 +139,6 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.act_render_preview)
         toolbar.addAction(self.act_export)
         toolbar.addSeparator()
-        toolbar.addAction(self.act_undo)
-        toolbar.addAction(self.act_redo)
-        toolbar.addSeparator()
         toolbar.addAction(self.act_settings)
 
     def _build_layout(self) -> None:
@@ -177,7 +157,9 @@ class MainWindow(QMainWindow):
         self.middle_splitter.addWidget(self.bottom)
         self.middle_splitter.setStretchFactor(0, 3)
         self.middle_splitter.setStretchFactor(1, 2)
-        self.middle_splitter.setSizes([520, 380])
+        self.middle_splitter.setSizes([480, 430])
+        self.center.setMinimumHeight(330)
+        self.bottom.setMinimumHeight(400)
 
         self.splitter.addWidget(self.left)
         self.splitter.addWidget(self.middle_splitter)
@@ -185,12 +167,12 @@ class MainWindow(QMainWindow):
         self.splitter.setStretchFactor(0, 0)
         self.splitter.setStretchFactor(1, 1)
         self.splitter.setStretchFactor(2, 0)
-        self.splitter.setSizes([300, 900, 330])
+        self.splitter.setSizes([300, 880, 340])
         outer.addWidget(self.splitter)
 
         status = QStatusBar(self)
         self.setStatusBar(status)
-        self.status_label = QLabel("Ready", self)
+        self.status_label = QLabel("Sẵn sàng — Import Video (Ctrl+I) để bắt đầu.", self)
         status.addWidget(self.status_label, 1)
         self.progress = QProgressBar(self)
         self.progress.setRange(0, 100)
@@ -213,29 +195,19 @@ class MainWindow(QMainWindow):
         self.left.librarySearchChanged.connect(self._on_library_search)
         # center panel
         self.center.sceneSelected.connect(self._on_scene_selected)
-        self.center.directorApplyRequested.connect(self._on_apply_decisions)
         self.center.preview.positionChanged.connect(self._on_video_position)
-        # bottom panel / timeline
-        self.bottom.seekRequested.connect(self._on_seek_requested)
+        # bottom panel (timeline + clip table)
         self.bottom.clipSelected.connect(self._on_clip_selected)
         self.bottom.selectionCleared.connect(self._on_selection_cleared)
-        self.bottom.clipEdited.connect(self._on_clip_edited)
         self.bottom.previewClipRequested.connect(self._on_preview_clip)
-        self.bottom.replaceClipRequested.connect(self._on_replace_clip)
-        self.bottom.deleteClipRequested.connect(self._on_delete_clip)
-        self.bottom.duplicateClipRequested.connect(self._on_duplicate_clip)
-        self.bottom.splitClipRequested.connect(self._on_split_clip)
-        self.bottom.trackMuteToggled.connect(self._on_track_mute_toggled)
-        self.bottom.trackSoloToggled.connect(self._on_track_solo_toggled)
-        self.bottom.previewTrackRequested.connect(self._on_preview_track)
+        self.bottom.seekRequested.connect(self._on_seek_requested)
         # right panel
+        self.right.dialogueSettingsApplyRequested.connect(self._on_dialogue_settings_apply)
+        self.right.voicePreviewRequested.connect(self._on_voice_preview)
         self.right.clipUpdateRequested.connect(self._on_clip_update_requested)
         self.right.previewClipRequested.connect(self._on_preview_clip)
-        self.right.replaceClipRequested.connect(self._on_replace_clip)
         self.right.deleteClipRequested.connect(self._on_delete_clip)
-        self.right.regenerateRequested.connect(self._on_regenerate)
         self.right.designSettingsApplyRequested.connect(self._on_design_settings_apply)
-        self.right.voicePreviewRequested.connect(self._on_voice_preview)
 
     # ------------------------------------------------------------- small UI
     def _update_provider_label(self) -> None:
@@ -264,14 +236,10 @@ class MainWindow(QMainWindow):
         self.act_generate.setEnabled(not busy and has_analysis)
         self.act_render_preview.setEnabled(not busy and has_design and has_approved)
         self.act_export.setEnabled(not busy and has_design and has_approved)
-        self.act_undo.setEnabled(not busy and self.undo.can_undo)
-        self.act_redo.setEnabled(not busy and self.undo.can_redo)
-        self.act_undo.setText("Undo" + (f" ({self.undo.undo_label()})" if self.undo.can_undo else ""))
-        self.act_redo.setText("Redo" + (f" ({self.undo.redo_label()})" if self.undo.can_redo else ""))
         self.left.set_busy(busy, has_video, has_analysis)
         self.bottom.set_busy(busy)
         self.right.set_busy(busy)
-        self.right.set_voice_available(has_video and bool(project.video and project.video.has_audio))
+        self.right.set_has_audio(bool(project.video is not None and project.video.has_audio))
 
     def _set_status(self, text: str) -> None:
         self.status_label.setText(text)
@@ -287,45 +255,7 @@ class MainWindow(QMainWindow):
         else:
             self.center.preview.clear()
 
-    # ------------------------------------------------------ undo / refresh
-    def _snapshot(self) -> str:
-        design = self.manager.project.design
-        if design is None:
-            return ""
-        return json.dumps(to_dict(design), sort_keys=True)
-
-    def _restore_snapshot(self, state: str) -> None:
-        project = self.manager.project
-        if not state:
-            project.design = None
-        else:
-            try:
-                project.design = from_dict(SoundDesign, json.loads(state))
-            except Exception as exc:  # noqa: BLE001
-                QMessageBox.warning(self, APP_NAME, f"Could not restore the saved state: {exc}")
-                return
-        self.manager.dirty = True
-        self._selected_clip_id = ""
-        self._invalidate_preview()
-        self._refresh_after_design_change()
-
-    def _mutate_design(self, label: str, mutate: Callable[[Any], Any]) -> bool:
-        project = self.manager.project
-        before = self._snapshot()
-        try:
-            mutate(project)
-        except ProjectError as exc:
-            QMessageBox.warning(self, APP_NAME, str(exc))
-            return False
-        after = self._snapshot()
-        if before == after:
-            return False
-        self.undo.push(label, before, after)
-        self.manager.dirty = True
-        self._invalidate_preview()
-        self._refresh_after_design_change()
-        return True
-
+    # ---------------------------------------------------------------- refresh
     def _refresh_after_design_change(self) -> None:
         project = self.manager.project
         design = project.design
@@ -338,11 +268,13 @@ class MainWindow(QMainWindow):
                 self.right.set_clip(None)
             else:
                 self.right.set_clip(clip)
+                self.bottom.select_clip(self._selected_clip_id)
         else:
             if design is None:
                 self._selected_clip_id = ""
-            self.right.set_clip(None)
-        self.bottom.timeline.set_selected(self._selected_clip_id)
+            self.bottom.select_clip(self._selected_clip_id)
+            if not self._selected_clip_id:
+                self.right.set_clip(None)
         self.right.set_design(design)
         self.center.refresh(project)
         self._refresh_reports()
@@ -359,14 +291,21 @@ class MainWindow(QMainWindow):
 
     @staticmethod
     def _empty_report_text(project) -> str:
-        lines = [f"# Sound Design Report — {project.name}", ""]
-        if project.analysis is not None:
-            lines += ["## AI video analysis", "", project.analysis.summary or "", "", f"**Emotional arc:** {project.analysis.emotional_arc or '–'}", ""]
-            lines += ["| # | Start | End | Environment | Emotion | Mood | Description |", "|---|---|---|---|---|---|---|"]
-            for scene in project.analysis.scenes:
-                lines.append(f"| {scene.index + 1} | {scene.start:.2f}s | {scene.end:.2f}s | {scene.environment} | {scene.emotion} | {scene.mood} | {scene.description[:160]} |")
+        lines = [f"# Báo cáo thiết kế âm thanh — {project.name}", ""]
+        analysis = project.analysis
+        if analysis is not None:
+            lines += ["## Phân tích video", "", analysis.summary or "", ""]
+            if analysis.emotional_arc:
+                lines += [f"**Cung bậc cảm xúc:** {analysis.emotional_arc}", ""]
+            lines += ["| # | Bắt đầu | Kết thúc | Bối cảnh | Cảm xúc | Mô tả |", "|---|---|---|---|---|---|"]
+            for scene in analysis.scenes:
+                lines.append(
+                    f"| {scene.index + 1} | {scene.start:.2f}s | {scene.end:.2f}s | {env_vi(scene.environment)} | "
+                    f"{emotion_vi(scene.emotion)} | {scene.description[:180]} |"
+                )
+            lines += ["", "*Bấm Generate Sound Design (F6) để tạo kế hoạch âm thanh và báo cáo đầy đủ.*"]
         else:
-            lines += ["Import a video, press **Analyze Video**, then **Generate Sound Design** to build the full report."]
+            lines += ["Chưa có phân tích. Hãy làm theo thứ tự: **Import Video → Analyze Video (F5) → Generate Sound Design (F6)**."]
         return "\n".join(lines)
 
     def _refresh_all(self) -> None:
@@ -407,7 +346,7 @@ class MainWindow(QMainWindow):
     def _fail_task(self, message: str) -> None:
         self._worker = None
         self.progress.setVisible(False)
-        self._set_status("Task failed")
+        self._set_status("Tác vụ thất bại")
         self._update_action_states()
         QMessageBox.critical(self, f"{APP_NAME} — Error", str(message)[:3000])
 
@@ -431,14 +370,13 @@ class MainWindow(QMainWindow):
         if not self._confirm_discard():
             return
         self.manager.new_project()
-        self.undo.clear()
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._invalidate_preview()
         self.center.preview.clear()
         self.bottom.set_playhead(0.0)
         self._refresh_all()
-        self._set_status("New project created.")
+        self._set_status("Đã tạo project mới. Bấm Import Video (Ctrl+I) để bắt đầu.")
 
     def _on_open(self) -> None:
         if not self._confirm_discard():
@@ -454,14 +392,13 @@ class MainWindow(QMainWindow):
         except ProjectError as exc:
             QMessageBox.critical(self, APP_NAME, str(exc))
             return
-        self.undo.clear()
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._invalidate_preview()
         self._load_original_video()
         self.bottom.set_playhead(0.0)
         self._refresh_all()
-        self._set_status(f"Opened project: {Path(path).name}")
+        self._set_status(f"Đã mở project: {Path(path).name}")
 
     def _on_save(self) -> bool:
         if self.manager.file_path is None:
@@ -472,11 +409,13 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, str(exc))
             return False
         self._update_title()
-        self._set_status(f"Project saved: {path}")
+        self._set_status(f"Đã lưu project: {path}")
         return True
 
     def _on_save_as(self) -> bool:
-        default = self.manager.file_path or (Path(self.config.projects_dir) / f"{safe_filename(self.manager.project.name, 'project')}.{PROJECT_FILE_EXTENSION}")
+        default = self.manager.file_path or (
+            Path(self.config.projects_dir) / f"{safe_filename(self.manager.project.name, 'project')}.{PROJECT_FILE_EXTENSION}"
+        )
         path, _ = QFileDialog.getSaveFileName(self, "Save Project As", str(default), f"AI Audio Director Project (*.{PROJECT_FILE_EXTENSION})")
         if not path:
             return False
@@ -486,23 +425,18 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, str(exc))
             return False
         self._update_title()
-        self._set_status(f"Project saved: {saved}")
+        self._set_status(f"Đã lưu project: {saved}")
         return True
 
     # ------------------------------------------------------------ video/analyze
     def _on_import_video(self) -> None:
         project = self.manager.project
-        if (project.analysis is not None or project.design is not None) and not self._confirm_discard_for_new_video():
+        if (project.analysis is not None or project.design is not None) and self.manager.dirty and not self._confirm_discard():
             return
         start_dir = str(Path(project.video.path).parent) if project.video is not None else ""
         path, _ = QFileDialog.getOpenFileName(self, "Import Video", start_dir, VIDEO_FILE_FILTER)
         if path:
             self._import_video_path(path)
-
-    def _confirm_discard_for_new_video(self) -> bool:
-        if not self.manager.dirty:
-            return True
-        return self._confirm_discard()
 
     def _import_video_path(self, path: str) -> None:
         try:
@@ -510,7 +444,6 @@ class MainWindow(QMainWindow):
         except ProjectError as exc:
             QMessageBox.warning(self, "Import Video", str(exc))
             return
-        self.undo.clear()
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._invalidate_preview()
@@ -518,89 +451,150 @@ class MainWindow(QMainWindow):
         self.bottom.set_playhead(0.0)
         self._refresh_all()
         self._set_status(
-            f"Imported {Path(path).name}: {format_clock(info.duration)} · {info.width}×{info.height} @ {info.fps:.2f} fps · "
-            f"audio: {'yes' if info.has_audio else 'no'}. Next: Analyze Video (F5)."
+            f"Đã nhập {Path(path).name}: {format_clock(info.duration)} · {info.width}×{info.height} @ {info.fps:.2f} fps · "
+            f"âm thanh: {'có' if info.has_audio else 'không'}. Bước tiếp theo: Analyze Video (F5)."
         )
 
     def _on_analyze(self) -> None:
         if self.manager.project.video is None:
-            QMessageBox.information(self, APP_NAME, "Import a video first.")
+            QMessageBox.information(self, APP_NAME, "Hãy Import Video trước.")
             return
-        self._run_task(
-            "Analyzing video…",
-            lambda cb: self.manager.analyze_video(use_ai=True, progress=cb),
-            self._on_analyzed,
-        )
+        self._run_task("Đang phân tích video…", lambda cb: self.manager.analyze_video(use_ai=True, progress=cb), self._on_analyzed)
 
     def _on_analyzed(self, result) -> None:
         info = result.provider_info or {}
-        mode = info.get("mode", "heuristic")
+        mode = "AI" if info.get("mode") == "ai" else "heuristic cục bộ (offline)"
         self._invalidate_preview()
         self._load_original_video()
         self._refresh_all()
         self.center.tabs.setCurrentIndex(0)
         self._set_status(
-            f"Analysis complete: {len(result.scenes)} scene(s) · {len(result.transcript)} transcript segment(s) · "
-            f"mode: {mode}. Next: Generate Sound Design (F6)."
+            f"Phân tích xong: {len(result.scenes)} cảnh · {len(result.transcript)} đoạn lời thoại · chế độ: {mode}. "
+            "Bước tiếp theo: Generate Sound Design (F6)."
         )
 
     # ----------------------------------------------------------------- design
     def _on_generate(self) -> None:
         project = self.manager.project
         if project.analysis is None or not project.analysis.scenes:
-            QMessageBox.information(self, APP_NAME, "Run Analyze Video (F5) before generating a sound design.")
+            QMessageBox.information(self, APP_NAME, "Hãy bấm Analyze Video (F5) trước khi Generate Sound Design.")
             return
         preset_id = self.right.current_preset_id()
-        mode = self.right.current_mode()
-        self._pending_generate_before = self._snapshot()
         self._run_task(
-            f"Generating sound design ({preset_id}, {mode} mode)…",
-            lambda cb: self.manager.generate_design(preset_id, mode, 0, cb),
+            f"Đang tạo thiết kế âm thanh (preset {preset_id})…",
+            lambda cb: self.manager.generate_design(preset_id, "auto", 0, cb),
             self._on_design_generated,
         )
 
-    def _on_design_generated(self, design: SoundDesign) -> None:
-        after = self._snapshot()
-        self.undo.push("Generate sound design", self._pending_generate_before, after)
+    def _on_design_generated(self, design) -> None:
         self._selected_clip_id = ""
         self._invalidate_preview()
         self._load_original_video()
         self._refresh_all()
-        self.center.tabs.setCurrentIndex(1 if design.mode == "director" else 0)
-        proposed = sum(1 for c in design.clips if c.status == STATUS_PROPOSED)
-        extra = f" · {proposed} recommendation(s) awaiting review in Director Mode" if proposed else ""
-        self._set_status(f"Sound design generated: {len(design.clips)} clip(s){extra}. Press Render Preview (F7) to hear it.")
+        self.center.tabs.setCurrentIndex(1)
+        stats = design.stats or {}
+        self._set_status(
+            f"Đã tạo thiết kế âm thanh: {len(design.clips)} clip "
+            f"({stats.get('music_clips', 0)} nhạc, {stats.get('sfx_clips', 0)} hiệu ứng, {stats.get('ambient_clips', 0)} môi trường). "
+            "Bấm Render Preview (F7) để nghe thử toàn bộ."
+        )
 
-    def _on_apply_decisions(self, decisions: dict) -> None:
+    def _on_dialogue_settings_apply(self, changes: dict) -> None:
         if self.manager.project.design is None:
+            QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
             return
-        changed_box = {"n": 0}
-
-        def mutate(project):
-            changed_box["n"] = sound_designer.apply_director_decisions(project.design, decisions)
-
-        if self._mutate_design("Apply recommendations", mutate):
-            self._set_status(f"Recommendations applied ({changed_box['n']} clip(s) changed). Rejected clips will not be rendered.")
+        try:
+            self.manager.update_design_settings(changes)
+        except ProjectError as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return
+        self.manager.dirty = True
+        self._invalidate_preview()
+        self._refresh_after_design_change()
+        design = self.manager.project.design
+        stats = design.stats or {}
+        if not stats.get("dialogue_enabled", True):
+            self._set_status("Đã TẮT âm thanh gốc của video — bản mix chỉ còn nhạc/hiệu ứng/môi trường.")
+        elif design.voice.enabled:
+            self._set_status(f"Âm thanh gốc: BẬT + tăng cường giọng bằng AI (âm lượng {stats.get('dialogue_gain_db', 0.0):+.1f} dB).")
         else:
-            self._set_status("No recommendation decisions changed.")
+            self._set_status(f"Âm thanh gốc: BẬT giọng gốc chưa xử lý (âm lượng {stats.get('dialogue_gain_db', 0.0):+.1f} dB).")
 
     def _on_design_settings_apply(self, changes: dict) -> None:
         if self.manager.project.design is None:
-            QMessageBox.information(self, APP_NAME, "Generate a sound design first.")
+            QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
             return
-        if self._mutate_design("Update design settings", lambda project: self.manager.update_design_settings(changes)):
-            self._set_status("Design settings applied. Preset/Mode changes take effect for clips when you press Generate Sound Design again.")
+        try:
+            self.manager.update_design_settings(changes)
+        except ProjectError as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return
+        self.manager.dirty = True
+        self._invalidate_preview()
+        self._refresh_after_design_change()
+        self._set_status("Đã áp dụng cài đặt. Nếu vừa đổi Preset, bấm Generate Sound Design (F6) để tạo lại các clip theo preset mới.")
+
+    # ---------------------------------------------------------- clip actions
+    def _on_clip_selected(self, clip_id: str) -> None:
+        clip = find_clip(self.manager.project.design, clip_id)
+        if clip is None:
+            return
+        self._selected_clip_id = clip_id
+        self.bottom.select_clip(clip_id)
+        self.right.set_clip(clip)
+
+    def _on_selection_cleared(self) -> None:
+        self._selected_clip_id = ""
+        self.bottom.select_clip("")
+        self.right.set_clip(None)
+
+    def _on_clip_update_requested(self, clip_id: str, changes: dict) -> None:
+        project = self.manager.project
+        if project.design is None:
+            return
+        duration = project.video.duration if project.video is not None else 0.0
+        updated = timeline_engine.apply_clip_changes(project.design, clip_id, changes, duration)
+        if updated is None:
+            QMessageBox.warning(self, APP_NAME, "Clip không còn tồn tại.")
+            return
+        self.manager.dirty = True
+        self._selected_clip_id = clip_id
+        self._invalidate_preview()
+        self._refresh_after_design_change()
+        clip = find_clip(self.manager.project.design, clip_id)
+        if clip is not None:
+            self.right.set_clip(clip)
+        self._set_status(f"Đã cập nhật clip '{updated.name}'.")
+
+    def _on_delete_clip(self, clip_id: str) -> None:
+        project = self.manager.project
+        if project.design is None:
+            return
+        if not timeline_engine.remove_clip(project.design, clip_id):
+            QMessageBox.warning(self, APP_NAME, "Clip không còn tồn tại.")
+            return
+        self.manager.dirty = True
+        self._selected_clip_id = ""
+        self._invalidate_preview()
+        self._refresh_after_design_change()
+        self._set_status("Đã xoá clip. Bấm Generate Sound Design (F6) nếu muốn AI tạo lại.")
+
+    def _on_preview_clip(self, clip_id: str) -> None:
+        if self.manager.project.design is None:
+            return
+        self._run_task("Đang render clip để nghe thử…", lambda cb: self.manager.preview_clip_audio(clip_id), self._on_clip_preview_ready)
+
+    def _on_clip_preview_ready(self, info: dict) -> None:
+        self.audio_preview.play(info["path"])
+        loud = (info.get("loudness") or {}).get("integrated_lufs")
+        self._set_status(f"Đang phát thử clip ({info.get('duration', 0):.2f} giây, {loud} LUFS).")
 
     # ---------------------------------------------------------------- preview
     def _on_render_preview(self) -> None:
         if self.manager.project.design is None:
-            QMessageBox.information(self, APP_NAME, "Generate a sound design first.")
+            QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
             return
-        self._run_task(
-            "Rendering preview mix…",
-            lambda cb: self.manager.render_preview_video(progress=cb),
-            self._on_preview_rendered,
-        )
+        self._run_task("Đang render bản mix để nghe thử…", lambda cb: self.manager.render_preview_video(progress=cb), self._on_preview_rendered)
 
     def _on_preview_rendered(self, info: dict) -> None:
         loud = info.get("loudness") or {}
@@ -610,54 +604,24 @@ class MainWindow(QMainWindow):
         self.bottom.set_playhead(0.0)
         self.bottom.set_waveform(
             info.get("peaks"), float(info.get("duration", 0.0)),
-            label=f"Final mix preview · {loud.get('integrated_lufs')} LUFS · {loud.get('true_peak_db')} dBTP · QC: {qc.status if qc else 'n/a'}",
+            label=f"Bản mix cuối (preview) · {loud.get('integrated_lufs')} LUFS · đỉnh {loud.get('true_peak_db')} dBTP · QC: {qc.status if qc else 'n/a'}",
         )
         self.center.preview.load(info["path"], label="Sound design preview" if not info.get("audio_only") else "Mix preview (audio only)", autoplay=True)
         self._refresh_reports()
         self.center.tabs.setCurrentIndex(2)
-        status = qc.status if qc is not None else "n/a"
+        self.center.show_qc_report()
         self._set_status(
-            f"Preview ready — {loud.get('integrated_lufs')} LUFS · true peak {loud.get('true_peak_db')} dBTP · QC: {status}. "
-            "See the Report tab for details."
+            f"Xong bản xem trước — {loud.get('integrated_lufs')} LUFS · true peak {loud.get('true_peak_db')} dBTP · QC: {qc.status if qc else 'n/a'}. "
+            "Xem chi tiết ở thẻ Báo cáo → Báo cáo QC."
         )
-
-    def _on_preview_clip(self, clip_id: str) -> None:
-        if self.manager.project.design is None:
-            return
-        self._run_task(
-            "Rendering clip preview…",
-            lambda cb: self.manager.preview_clip_audio(clip_id),
-            self._on_clip_preview_ready,
-        )
-
-    def _on_clip_preview_ready(self, info: dict) -> None:
-        self.audio_preview.play(info["path"])
-        loud = (info.get("loudness") or {}).get("integrated_lufs")
-        self._set_status(f"Previewing clip ({info.get('duration', 0):.2f}s, {loud} LUFS).")
-
-    def _on_preview_track(self, track_id: str) -> None:
-        if self.manager.project.design is None:
-            QMessageBox.information(self, APP_NAME, "Generate a sound design first.")
-            return
-        self._run_task(
-            f"Rendering track {track_id} preview…",
-            lambda cb: self.manager.preview_track_audio(track_id),
-            self._on_track_preview_ready,
-        )
-
-    def _on_track_preview_ready(self, info: dict) -> None:
-        loud = (info.get("loudness") or {}).get("integrated_lufs")
-        self.bottom.set_waveform(info["peaks"], float(info["duration"]), label=f"{info.get('label', 'Track')} · solo preview · {loud} LUFS")
-        self.audio_preview.play(info["path"])
-        self._set_status(f"Previewing track: {info.get('label')} ({loud} LUFS).")
 
     def _on_voice_preview(self, processed: bool) -> None:
         video = self.manager.project.video
         if video is None or not video.has_audio:
-            self._set_status("The imported video has no audio stream to preview.")
+            self._set_status("Video không có âm thanh để nghe thử.")
             return
         self._run_task(
-            "Preparing voice preview (first 30 s)…",
+            "Đang chuẩn bị nghe thử giọng nói (30 giây đầu)…",
             lambda cb: self.manager.preview_voice_audio(processed, max_seconds=30.0),
             self._on_voice_preview_ready,
         )
@@ -670,14 +634,14 @@ class MainWindow(QMainWindow):
         if processed and report.get("enabled"):
             detail = (
                 f" · {report.get('loudness_before_lufs')} → {report.get('loudness_after_lufs')} LUFS"
-                f" · noise floor {report.get('noise_floor_before_db')} → {report.get('noise_floor_after_db')} dBFS"
+                f" · nền ồn {report.get('noise_floor_before_db')} → {report.get('noise_floor_after_db')} dBFS"
             )
-        self._set_status(f"Voice preview: {info.get('label')} ({loud} LUFS){detail}")
+        self._set_status(f"Nghe thử giọng: {info.get('label')} ({loud} LUFS){detail}")
 
     # ----------------------------------------------------------------- export
     def _on_export(self) -> None:
         if self.manager.project.design is None:
-            QMessageBox.information(self, APP_NAME, "Generate a sound design first.")
+            QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
             return
         default_dir = str(self.manager.file_path.parent / "exports") if self.manager.file_path else str(self.config.projects_dir)
         dialog = ExportDialog(default_dir, self)
@@ -685,11 +649,11 @@ class MainWindow(QMainWindow):
             return
         out_dir = dialog.selected_dir()
         if not out_dir:
-            QMessageBox.warning(self, APP_NAME, "Choose an output folder for the export.")
+            QMessageBox.warning(self, APP_NAME, "Hãy chọn thư mục xuất file.")
             return
         options = dialog.options()
         self._run_task(
-            "Rendering and exporting package…",
+            "Đang render và xuất gói xuất bản…",
             lambda cb: self.manager.export_package(out_dir, options, progress=cb),
             self._on_exported,
         )
@@ -704,9 +668,9 @@ class MainWindow(QMainWindow):
         box.setWindowTitle("Export complete")
         box.setIcon(QMessageBox.Icon.Information)
         box.setText(
-            f"Premiere-ready package created:\n{package_dir}\n\n"
-            f"Files: {len(manifest.files)} · QC: {qc_status}"
-            + (f"\nZip: {manifest.zip_path}" if manifest.zip_path else "")
+            f"Đã xuất gói Premiere-ready:\n{package_dir}\n\n"
+            f"Số file: {len(manifest.files)} · QC: {qc_status}"
+            + (f"\nFile zip: {manifest.zip_path}" if manifest.zip_path else "")
         )
         open_btn = box.addButton("Open Folder", QMessageBox.ButtonRole.ActionRole)
         box.addButton(QMessageBox.StandardButton.Close)
@@ -715,160 +679,9 @@ class MainWindow(QMainWindow):
             QDesktopServices.openUrl(QUrl.fromLocalFile(package_dir))
         self._update_title()
         self._update_action_states()
-        self._set_status(f"Export complete: {package_dir} · QC: {qc_status}")
+        self._set_status(f"Xuất xong: {package_dir} · QC: {qc_status}")
 
-    # ----------------------------------------------------------- clip actions
-    def _on_clip_selected(self, clip_id: str) -> None:
-        design = self.manager.project.design
-        clip = find_clip(design, clip_id)
-        if clip is None:
-            return
-        self._selected_clip_id = clip_id
-        self.bottom.timeline.set_selected(clip_id)
-        self.right.set_clip(clip)
-
-    def _on_selection_cleared(self) -> None:
-        self._selected_clip_id = ""
-        self.right.set_clip(None)
-
-    def _apply_clip_changes(self, clip_id: str, changes: dict, label: str = "Edit clip") -> None:
-        project = self.manager.project
-        duration = project.video.duration if project.video is not None else 0.0
-
-        def mutate(proj):
-            updated = timeline_engine.apply_clip_changes(proj.design, clip_id, changes, duration)
-            if updated is None:
-                raise ProjectError("The clip no longer exists.")
-
-        self._selected_clip_id = clip_id
-        if self._mutate_design(label, mutate):
-            clip = find_clip(self.manager.project.design, clip_id)
-            if clip is not None:
-                self.right.set_clip(clip)
-            self._set_status(f"Clip updated: {label}.")
-
-    def _on_clip_edited(self, clip_id: str, changes: dict) -> None:
-        self._apply_clip_changes(clip_id, changes, "Move / trim clip")
-
-    def _on_clip_update_requested(self, clip_id: str, changes: dict) -> None:
-        self._apply_clip_changes(clip_id, changes, "Edit clip properties")
-
-    def _on_delete_clip(self, clip_id: str) -> None:
-        def mutate(project):
-            if not timeline_engine.remove_clip(project.design, clip_id):
-                raise ProjectError("The clip no longer exists.")
-
-        if self._mutate_design("Delete clip", mutate):
-            self._selected_clip_id = ""
-            self.right.set_clip(None)
-            self._set_status("Clip deleted (Ctrl+Z restores it).")
-
-    def _on_duplicate_clip(self, clip_id: str) -> None:
-        holder: dict = {}
-
-        def mutate(project):
-            copy = timeline_engine.duplicate_clip(project.design, clip_id, 0.5)
-            if copy is None:
-                raise ProjectError("The clip no longer exists.")
-            timeline_engine.clamp_clip(copy, project.video.duration if project.video else None)
-            holder["id"] = copy.id
-
-        if self._mutate_design("Duplicate clip", mutate) and holder.get("id"):
-            self._selected_clip_id = holder["id"]
-            self.bottom.timeline.set_selected(holder["id"])
-            self.right.set_clip(find_clip(self.manager.project.design, holder["id"]))
-            self._set_status("Clip duplicated 0.5 s later.")
-
-    def _on_split_clip(self, clip_id: str, at_time: float) -> None:
-        def mutate(project):
-            result = timeline_engine.split_clip(project.design, clip_id, float(at_time))
-            if result is None:
-                raise ProjectError("Move the playhead inside the clip (away from its edges) to split it.")
-
-        if self._mutate_design("Split clip", mutate):
-            self._set_status(f"Clip split at {at_time:.2f}s.")
-
-    def _on_replace_clip(self, clip_id: str) -> None:
-        design = self.manager.project.design
-        clip = find_clip(design, clip_id)
-        if clip is None:
-            return
-        path, _ = QFileDialog.getOpenFileName(self, "Replace clip asset", str(Path(clip.source_path).parent) if clip.source_path else "", AUDIO_FILE_FILTER)
-        if not path:
-            return
-        kind = {"music": "music", "ambient": "ambient"}.get(clip.role, "sfx")
-        self._run_task(
-            "Importing replacement asset…",
-            lambda cb: self.manager.library.add_asset(path, kind=kind, merge_existing=True),
-            lambda asset: self._apply_replacement(clip_id, asset),
-        )
-
-    def _apply_replacement(self, clip_id: str, asset) -> None:
-        if asset is None:
-            return
-        if self._mutate_design("Replace clip asset", lambda project: self.manager.replace_clip_asset(clip_id, asset.id)):
-            clip = find_clip(self.manager.project.design, clip_id)
-            if clip is not None:
-                self.right.set_clip(clip)
-            self._refresh_library_tab(asset.kind)
-            self._set_status(f"Clip replaced with '{asset.name}'.")
-
-    def _on_track_mute_toggled(self, track_id: str) -> None:
-        def mutate(project):
-            track = find_track(project.design, track_id)
-            if track is None:
-                raise ProjectError("Track not found.")
-            timeline_engine.set_track_flags(project.design, track_id, muted=not track.muted)
-
-        self._mutate_design(f"Toggle mute {track_id}", mutate)
-
-    def _on_track_solo_toggled(self, track_id: str) -> None:
-        def mutate(project):
-            track = find_track(project.design, track_id)
-            if track is None:
-                raise ProjectError("Track not found.")
-            timeline_engine.set_track_flags(project.design, track_id, solo=not track.solo)
-
-        self._mutate_design(f"Toggle solo {track_id}", mutate)
-
-    def _scene_for_time(self, t: float):
-        analysis = self.manager.project.analysis
-        if analysis is None or not analysis.scenes:
-            return None
-        for scene in analysis.scenes:
-            if scene.start <= t < scene.end:
-                return scene
-        return min(analysis.scenes, key=lambda s: abs(s.start - t))
-
-    def _on_regenerate(self) -> None:
-        project = self.manager.project
-        if project.design is None:
-            QMessageBox.information(self, APP_NAME, "Generate a sound design first.")
-            return
-        if project.analysis is None:
-            QMessageBox.information(self, APP_NAME, "Video analysis is required to regenerate sections.")
-            return
-        selected = find_clip(project.design, self._selected_clip_id) if self._selected_clip_id else None
-        tracks = None
-        anchor_time = selected.start if selected is not None else self._playhead
-        if selected is not None and selected.track in GENERATED_TRACKS and selected.role not in DIALOGUE_ROLES:
-            tracks = [selected.track]
-        scene = self._scene_for_time(anchor_time)
-        if scene is not None:
-            t0, t1 = scene.start, scene.end
-        elif selected is not None:
-            t0, t1 = selected.start, selected.end
-        else:
-            t0, t1 = max(0.0, anchor_time - 2.0), min(project.video.duration, anchor_time + 2.0)
-        label = ", ".join(tracks) if tracks else "all generated tracks"
-
-        def mutate(proj):
-            self.manager.regenerate_range(t0, t1, tracks=tracks)
-
-        if self._mutate_design("Regenerate section", mutate):
-            self._set_status(f"Regenerated {label} for scene {t0:.2f}–{t1:.2f}s with a different library pick.")
-
-    # ------------------------------------------------------------- timeline IO
+    # ------------------------------------------------------------ timeline/seek
     def _on_video_position(self, ms: int) -> None:
         t = max(0.0, ms / 1000.0)
         video = self.manager.project.video
@@ -887,7 +700,6 @@ class MainWindow(QMainWindow):
 
     def _on_scene_selected(self, start: float) -> None:
         self._on_seek_requested(start)
-        self.bottom.ensure_visible(start)
 
     # ---------------------------------------------------------------- library
     def _refresh_library_tab(self, kind: str, query: str = "") -> None:
@@ -895,10 +707,10 @@ class MainWindow(QMainWindow):
             hits = self.manager.library.search(kind=kind, query=query or "", limit=200)
         except Exception as exc:  # noqa: BLE001
             logger.exception("Library search failed")
-            self._set_status(f"Library error: {exc}")
+            self._set_status(f"Lỗi thư viện: {exc}")
             return
         assets = [hit.asset for hit in hits]
-        note = f"{len(assets)} match(es)" if query else ""
+        note = f"{len(assets)} kết quả" if query else ""
         self.left.set_library_assets(kind, assets, note)
 
     def _load_library_views(self) -> None:
@@ -916,27 +728,24 @@ class MainWindow(QMainWindow):
             return
         if Path(asset.path).is_file():
             self.audio_preview.play(asset.path)
-            self._set_status(f"Previewing library asset: {asset.name}")
+            self._set_status(f"Đang phát thử: {asset.name}")
         else:
-            self._set_status(f"Asset file is missing on disk: {asset.path}")
+            self._set_status(f"Không tìm thấy file: {asset.path}")
 
     def _on_add_asset(self, asset_id: str, _kind: str) -> None:
-        project = self.manager.project
-        if project.video is None:
-            QMessageBox.information(self, APP_NAME, "Import a video first.")
+        if self.manager.project.video is None:
+            QMessageBox.information(self, APP_NAME, "Hãy Import Video trước.")
             return
-        holder: dict = {}
-
-        def mutate(proj):
+        try:
             clip = self.manager.add_asset_to_timeline(asset_id, at_time=self._playhead)
-            holder["id"] = clip.id
-
-        if self._mutate_design("Add asset to timeline", mutate) and holder.get("id"):
-            self._selected_clip_id = holder["id"]
-            self.bottom.timeline.set_selected(holder["id"])
-            self.right.set_clip(find_clip(self.manager.project.design, holder["id"]))
-            asset = self.manager.library.get(asset_id)
-            self._set_status(f"Added '{asset.name if asset else asset_id}' at {self._playhead:.2f}s.")
+        except ProjectError as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return
+        self.manager.dirty = True
+        self._selected_clip_id = clip.id
+        self._invalidate_preview()
+        self._refresh_after_design_change()
+        self._set_status(f"Đã thêm '{clip.name}' vào track {clip.track} lúc {clip.start:.2f}s.")
 
     def _on_library_import(self, kind: str) -> None:
         paths, _ = QFileDialog.getOpenFileNames(self, f"Import {kind} files", "", AUDIO_FILE_FILTER)
@@ -951,7 +760,7 @@ class MainWindow(QMainWindow):
             added = 0
             errors: list[str] = []
             for i, path in enumerate(paths):
-                cb(int(100 * i / max(1, len(paths))), f"Indexing {Path(path).name}…")
+                cb(int(100 * i / max(1, len(paths))), f"Đang lập chỉ mục {Path(path).name}…")
                 try:
                     self.manager.library.add_asset(
                         path, kind=kind, category=opts["category"], tags=opts["tags"],
@@ -963,7 +772,7 @@ class MainWindow(QMainWindow):
                     errors.append(f"{Path(path).name}: {exc}")
             return {"added": added, "skipped": 0, "errors": errors}
 
-        self._run_task("Importing audio assets into the library…", task, self._on_library_changed)
+        self._run_task("Đang nhập âm thanh vào thư viện…", task, self._on_library_changed)
 
     def _on_library_index(self, kind: str) -> None:
         folder = QFileDialog.getExistingDirectory(self, f"Choose a folder of {kind} files to index", "")
@@ -982,33 +791,16 @@ class MainWindow(QMainWindow):
                 progress=cb,
             )
 
-        self._run_task("Indexing folder into the library…", task, self._on_library_changed)
+        self._run_task("Đang lập chỉ mục thư mục…", task, self._on_library_changed)
 
     def _on_library_changed(self, result: dict) -> None:
         self._load_library_views()
         added = int(result.get("added", 0))
         skipped = int(result.get("skipped", 0))
         errors = list(result.get("errors", []))
-        self._set_status(f"Library updated: {added} asset(s) added, {skipped} already indexed, {len(errors)} error(s).")
+        self._set_status(f"Thư viện đã cập nhật: thêm {added} file, bỏ qua {skipped} file đã có, {len(errors)} lỗi.")
         if errors:
-            QMessageBox.warning(self, "Library import", "Some files could not be indexed:\n\n" + "\n".join(errors[:10]))
-
-    # ------------------------------------------------------------- undo/redo
-    def _on_undo(self) -> None:
-        result = self.undo.undo()
-        if result is None:
-            return
-        label, state = result
-        self._restore_snapshot(state)
-        self._set_status(f"Undo: {label}")
-
-    def _on_redo(self) -> None:
-        result = self.undo.redo()
-        if result is None:
-            return
-        label, state = result
-        self._restore_snapshot(state)
-        self._set_status(f"Redo: {label}")
+            QMessageBox.warning(self, "Library import", "Một số file không đọc được:\n\n" + "\n".join(errors[:10]))
 
     # ------------------------------------------------------- settings / about
     def _on_settings(self) -> None:
@@ -1019,30 +811,28 @@ class MainWindow(QMainWindow):
         try:
             saved = self.config.save_local()
         except OSError as exc:
-            QMessageBox.warning(self, APP_NAME, f"Could not save the local configuration: {exc}")
+            QMessageBox.warning(self, APP_NAME, f"Không lưu được cấu hình: {exc}")
             return
         self._update_provider_label()
-        self._set_status(f"Settings saved locally (not part of the repository): {saved}")
+        self._set_status(f"Đã lưu cài đặt vào máy (không nằm trong repo): {saved}")
 
     def _on_about(self) -> None:
         QMessageBox.about(
             self,
             f"About {APP_NAME}",
             f"<h3>{APP_NAME} {__version__}</h3>"
-            "<p><b>Intelligent AI Video Sound Design Studio</b></p>"
-            "<p>AI-assisted scene understanding, music direction, sound effects, ambience, voice enhancement, "
-            "multitrack mixing, mastering and Premiere-ready export.</p>"
-            "<p>The core pipeline works offline with local heuristics and your own licensed audio library. "
-            "Configure an AI vision / language / speech provider in Settings for richer understanding.</p>"
-            "<p><b>Workflow:</b> Import Video → Analyze Video (F5) → Generate Sound Design (F6) → Render Preview (F7) → Export (Ctrl+E)</p>"
-            "<p><b>Timeline:</b> drag clips to move, drag edges to trim, Ctrl+wheel to zoom, M/S in track headers to mute/solo, "
-            "right-click a clip for more actions. Ctrl+Z / Ctrl+Y undo and redo.</p>",
+            "<p><b>Intelligent AI Video Sound Design Studio</b> (bản đơn giản hoá)</p>"
+            "<p>Quy trình: <b>Import Video → Analyze Video (F5) → Generate Sound Design (F6) → Render Preview (F7) → Export (Ctrl+E)</b>.</p>"
+            "<p>Chỉnh sửa: chọn clip trong bảng clip / timeline rồi sửa ở panel phải; âm thanh gốc của video được điều khiển trong mục "
+            "'Âm thanh gốc của video'. Nội dung cảnh và báo cáo hiển thị bằng tiếng Việt.</p>"
+            "<p>Phần lõi (phân tích, thiết kế âm thanh, trộn/mastering, QC, xuất gói Premiere) chạy offline với heuristic cục bộ + thư viện "
+            "âm thanh của bạn; có thể cấu hình AI provider trong Settings.</p>",
         )
 
-    # ------------------------------------------------------------- close
+    # ------------------------------------------------------------------ close
     def closeEvent(self, event) -> None:  # noqa: N802 - Qt override
         if self._worker is not None:
-            QMessageBox.information(self, APP_NAME, "A background task is still running. Wait for it to finish before closing.")
+            QMessageBox.information(self, APP_NAME, "Đang có tác vụ chạy nền — hãy đợi xong rồi hãy đóng ứng dụng.")
             event.ignore()
             return
         if not self._confirm_discard():

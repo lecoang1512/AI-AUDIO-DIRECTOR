@@ -12,6 +12,16 @@ cinematic layers and a Premiere-ready package.
 > see [Verification status](#verification-status). Nothing is downloaded:
 > you always work with your own licensed audio library.
 
+
+> **v0.2.0 — simplified desktop UI + Vietnamese scene/report content.** The GUI now covers
+> the core automatic workflow (Import Video → Analyze Video → Generate Sound Design →
+> Render Preview → Export Package) with a simple click-to-select timeline overview, a clip
+> table, right-panel editing and new **original video audio** controls (dialogue on/off,
+> AI voice enhancement on/off, dialogue volume, original vs enhanced voice preview).
+> Scene descriptions, the sound plan, all reports and QC messages are in Vietnamese
+> (buttons/CLI stay English). Director mode, `approve`, regenerate and the other engine
+> features remain available through the CLI. Details: [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## Highlights

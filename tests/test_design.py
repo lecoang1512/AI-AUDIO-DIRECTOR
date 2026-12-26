@@ -81,7 +81,7 @@ class DesignTests(unittest.TestCase):
         design = sound_designer.generate_sound_design(project, self.lib, preset_id="documentary", mode="auto")
         starts = [round(c.start, 2) for c in design.clips if c.track == "A3"]
         self.assertNotIn(round(project.analysis.scenes[1].start, 2), starts)
-        self.assertTrue(any("silence" in note for note in design.notes))
+        self.assertTrue(any("im lặng" in note for note in design.notes))
 
     def test_director_mode_and_decisions(self):
         project = self._copy()
@@ -126,7 +126,7 @@ class DesignTests(unittest.TestCase):
         design = sound_designer.generate_sound_design(project, empty_lib, preset_id="youtube_education", mode="auto")
         self.assertEqual({c.track for c in design.clips}, {"A1", "A2"})
         joined = " ".join(design.notes).lower()
-        self.assertIn("music", joined)
+        self.assertIn("nhạc", joined)
         self.assertIn("ambient", joined)
 
     def test_apply_design_settings(self):
@@ -150,6 +150,42 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(design.preset_id, "cinematic")
         self.assertEqual(design.master.preset, "cinema")
         self.assertEqual(design.ducking.cinematic_db, -4.0)
+
+    def test_dialogue_settings_control_original_video_audio(self):
+        from app.audio import mixer
+
+        project = self._copy()
+        project.design = sound_designer.generate_sound_design(project, self.lib, preset_id="youtube_education", mode="auto")
+        # default: voice enhancement on -> A1 (raw) muted, A2 (processed) active
+        self.assertTrue(find_track(project.design, "A1").muted)
+        self.assertFalse(find_track(project.design, "A2").muted)
+        self.assertTrue(project.design.stats["dialogue_enabled"])
+        # voice off + -6 dB: raw original audio A1 is used with the gain applied
+        sound_designer.apply_dialogue_settings(project, voice_enabled=False, dialogue_gain_db=-6.0)
+        self.assertEqual(find_track(project.design, "A1").gain_db, -6.0)
+        self.assertFalse(find_track(project.design, "A1").muted)
+        self.assertTrue(find_track(project.design, "A2").muted)
+        roles = [c.track for c in project.design.clips if c.role in ("dialogue", "dialogue_processed")]
+        self.assertEqual(roles, ["A1"])
+        # switch original video audio off completely: both dialogue tracks muted and excluded from the mix
+        sound_designer.apply_dialogue_settings(project, dialogue_enabled=False, voice_enabled=True, dialogue_gain_db=3.0)
+        self.assertTrue(find_track(project.design, "A1").muted)
+        self.assertTrue(find_track(project.design, "A2").muted)
+        self.assertEqual(find_track(project.design, "A2").gain_db, 3.0)
+        self.assertFalse(project.design.stats["dialogue_enabled"])
+        self.assertEqual(project.design.stats["dialogue_gain_db"], 3.0)
+        res = mixer.render_project(project, self.cfg)
+        self.assertIn("A1", res.stems)
+        self.assertIn("A2", res.stems)
+        self.assertNotIn("A1", res.active_stems)
+        self.assertNotIn("A2", res.active_stems)
+        self.assertIsNotNone(res.loudness["integrated_lufs"])
+        # turn it back on (voice enhancement still on): processed dialogue A2 becomes active, gain kept
+        sound_designer.apply_dialogue_settings(project, dialogue_enabled=True)
+        self.assertTrue(find_track(project.design, "A1").muted)
+        self.assertFalse(find_track(project.design, "A2").muted)
+        self.assertTrue(project.design.stats["dialogue_enabled"])
+        self.assertEqual(find_track(project.design, "A2").gain_db, 3.0)
 
     def test_base_design_without_audio_has_no_dialogue_clips(self):
         project = self._copy()
@@ -176,6 +212,14 @@ class ProjectManagerFlowTests(unittest.TestCase):
             self.assertEqual(len(analysis.scenes), 3)
             design = mgr.generate_design(preset_id="youtube_education", mode="auto")
             self.assertTrue(design.clips)
+            # original-audio settings survive a later Generate
+            mgr.update_design_settings({"dialogue_enabled": False, "dialogue_gain_db": -3.0})
+            self.assertFalse(mgr.project.design.stats["dialogue_enabled"])
+            self.assertEqual(find_track(mgr.project.design, "A2").gain_db, -3.0)
+            mgr.generate_design(preset_id="youtube_education", mode="auto")
+            self.assertFalse(mgr.project.design.stats["dialogue_enabled"])
+            self.assertEqual(mgr.project.design.stats["dialogue_gain_db"], -3.0)
+            self.assertTrue(find_track(mgr.project.design, "A2").muted)
             # manual add / replace asset
             music_assets = lib.list_assets(kind="music")
             clip = mgr.add_asset_to_timeline(music_assets[0].id, at_time=0.5)

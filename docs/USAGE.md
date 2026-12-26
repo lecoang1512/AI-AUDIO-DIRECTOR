@@ -7,6 +7,12 @@ editing, regeneration and the export outputs.
 > UI is implemented but needs its first real run on your Windows/macOS machine
 > (see the Verification status section in the README).
 
+> **UI note (v0.2.0):** the desktop UI was simplified — the timeline is now a read-only
+> overview (click a clip to select it), editing is done in the clip table + right panel,
+> original video audio has its own control group, and scene/plan/report texts are Vietnamese.
+> Director mode, section regenerate and undo exist only in the engine/CLI. The GUI section
+> below describes the 0.1.0 layout; see CHANGELOG.md for the exact v0.2 changes.
+
 ## 1. Desktop application
 
 Start: `python -m app.main` (optionally pass a `.aadproj` file to open it).

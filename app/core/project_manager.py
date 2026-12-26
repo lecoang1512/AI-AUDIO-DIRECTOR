@@ -139,10 +139,17 @@ class ProjectManager:
             raise ProjectError("Import a video first.")
         if self.project.analysis is None or not self.project.analysis.scenes:
             raise ProjectError("Run 'Analyze Video' before generating a sound design.")
+        prev_stats = dict(self.project.design.stats) if self.project.design is not None else {}
         design = sound_designer.generate_sound_design(self.project, self.library, preset_id, mode, variant, progress)
         self.project.design = design
+        # Giữ lại thiết lập âm thanh gốc của video (bật/tắt, âm lượng giọng) qua các lần Generate
+        sound_designer.apply_dialogue_settings(
+            self.project,
+            dialogue_enabled=prev_stats.get("dialogue_enabled", True),
+            dialogue_gain_db=prev_stats.get("dialogue_gain_db", 0.0),
+        )
         self.dirty = True
-        return design
+        return self.project.design
 
     def regenerate_range(self, t0: float, t1: float, tracks=None, variant: Optional[int] = None) -> SoundDesign:
         if self.project.design is None:

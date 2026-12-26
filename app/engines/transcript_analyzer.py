@@ -88,7 +88,7 @@ def transcribe_video(video: VideoInfo, config: Any, cache: Any, progress=None) -
     stt = config.stt
     info: dict = {"provider": stt.provider, "model": stt.model or "", "available": stt.is_available(), "note": ""}
     if not stt.is_available() or not video.has_audio:
-        info["note"] = "Speech-to-text provider not configured; transcript skipped." if video.has_audio else "No audio stream in video."
+        info["note"] = "Chưa cấu hình nhận dạng giọng nói (STT) — bỏ qua lời thoại." if video.has_audio else "Video không có âm thanh."
         return [], info
     fp = file_fingerprint(video.path)
     key = ["transcript-v1", fp, stt.identity()]
@@ -116,7 +116,7 @@ def transcribe_video(video: VideoInfo, config: Any, cache: Any, progress=None) -
             try:
                 from faster_whisper import WhisperModel  # type: ignore
             except ImportError:
-                info["note"] = "faster-whisper is not installed. Run: pip install faster-whisper"
+                info["note"] = "Chưa cài faster-whisper. Chạy: pip install -r requirements-optional.txt"
                 return [], info
             model_name = stt.model or getattr(config, "whisper_model", "small") or "small"
             device = getattr(config, "whisper_device", "auto") or "auto"
@@ -130,13 +130,13 @@ def transcribe_video(video: VideoInfo, config: Any, cache: Any, progress=None) -
                 })
             info["language"] = str(getattr(meta, "language", "") or "")
         else:
-            info["note"] = f"Unsupported speech-to-text provider: {stt.provider}"
+            info["note"] = f"Nhà cung cấp STT không hỗ trợ: {stt.provider}"
             return [], info
     except AIProviderError as exc:
-        info["note"] = f"Transcription failed: {exc}"
+        info["note"] = f"Nhận dạng giọng nói thất bại: {exc}"
         return [], info
     except Exception as exc:  # pragma: no cover - provider/runtime specific
-        info["note"] = f"Transcription error: {type(exc).__name__}: {exc}"
+        info["note"] = f"Lỗi nhận dạng giọng nói: {type(exc).__name__}: {exc}"
         return [], info
 
     segments: list[TranscriptSegment] = []

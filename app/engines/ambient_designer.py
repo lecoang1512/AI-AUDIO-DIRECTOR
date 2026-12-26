@@ -19,6 +19,7 @@ from app.core.models import (
     AnalysisResult,
     AudioClip,
 )
+from app.core.labels_vi import env_vi
 from app.core.util import clamp
 
 ENV_QUERIES: dict[str, list[str]] = {
@@ -80,7 +81,7 @@ def plan_ambient(
         if not queries:
             if environment not in missing_envs:
                 missing_envs.add(environment)
-                notes.append(f"Scene {scene.index + 1}: environment '{environment}' has no ambience mapping - no ambience added.")
+                notes.append(f"Cảnh {scene.index + 1}: bối cảnh '{env_vi(environment)}' chưa có âm thanh môi trường tương ứng — không thêm ambience.")
             continue
 
         hits = library.search(kind="ambient", query=" ".join(queries), limit=10)
@@ -93,7 +94,7 @@ def plan_ambient(
         if not hits:
             if not no_library_note:
                 no_library_note = True
-                notes.append("No ambient assets in the library - import ambience loops to enable environmental sound.")
+                notes.append("Thư viện chưa có âm thanh môi trường (ambient) — hãy nhập file ambience để bật tiếng nền.")
             continue
 
         def rank(hit: SearchHit) -> tuple:
@@ -114,7 +115,7 @@ def plan_ambient(
             start=round(w0, 3), duration=round(wlen, 3), gain_db=round(float(gain), 1),
             fade_in=round(fade, 3), fade_out=round(fade, 3), fade_curve="equal_power",
             loop=True, loop_crossfade=round(loop_xfade, 2), intensity=round(intensity, 2),
-            reason=f"Ambience for scene {scene.index + 1}: environment '{environment}' → '{asset.name}' loop.",
+            reason=f"Âm thanh môi trường cho cảnh {scene.index + 1}: '{env_vi(environment)}' → vòng lặp '{asset.name}'.",
             role="ambient", source_kind=SOURCE_KIND_ASSET, status=status,
         )
         clips.append(clip)

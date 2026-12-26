@@ -1,4 +1,7 @@
-"""Sound design, QC and loudness reports (Markdown / CSV / JSON)."""
+"""Báo cáo thiết kế âm thanh, QC và loudness (Markdown / CSV / JSON) — nội dung tiếng Việt.
+
+Tên file và khoá JSON giữ tiếng Anh để ổn định; phần chữ hiển thị cho người dùng là tiếng Việt.
+"""
 
 from __future__ import annotations
 
@@ -6,10 +9,24 @@ import csv
 import io as _io
 from typing import Any, Optional
 
+from app.core.labels_vi import (
+    ROLE_VI,
+    emotion_vi,
+    env_vi,
+    moment_type_vi,
+    mood_vi,
+    qc_status_vi,
+    role_vi,
+    severity_vi,
+    status_vi,
+    track_vi,
+)
 from app.core.models import TRACK_ORDER, Project, SoundDesign, to_dict
-from app.core.presets import get_design_preset, get_mastering_preset
+from app.core.presets import get_design_preset
 from app.core.util import format_clock, now_iso
 from app.version import APP_NAME, __version__
+
+_DIALOGUE_ROLES = ("dialogue", "dialogue_processed")
 
 
 def _esc(text: Any) -> str:
@@ -29,10 +46,11 @@ def _fmt_lufs(stats: Optional[dict]) -> str:
     if not stats:
         return "–"
     value = stats.get("integrated_lufs")
-    return f"{value:.1f} LUFS" if value is not None else "silent"
+    return f"{value:.1f} LUFS" if value is not None else "im lặng"
 
 
 def build_clips_csv(design: Optional[SoundDesign]) -> str:
+    """CSV kỹ thuật (tiêu đề cột giữ tiếng Anh để dễ xử lý bằng công cụ khác)."""
     buffer = _io.StringIO()
     writer = csv.writer(buffer)
     writer.writerow([
@@ -60,9 +78,9 @@ def build_sound_design_report(
     video = project.video
     analysis = project.analysis
     lines: list[str] = [
-        f"# Sound Design Report — {_esc(project.name)}",
+        f"# Báo cáo thiết kế âm thanh — {_esc(project.name)}",
         "",
-        f"*Generated {now_iso()} · {APP_NAME} v{__version__}*",
+        f"*Tạo lúc {now_iso()} · {APP_NAME} v{__version__}*",
         "",
     ]
 
@@ -70,80 +88,100 @@ def build_sound_design_report(
     lines += ["## 1. Video", ""]
     if video is not None:
         lines += [
-            "| Field | Value |",
+            "| Trường | Giá trị |",
             "|---|---|",
             f"| File | `{_esc(video.path)}` |",
-            f"| Duration | {format_clock(video.duration)} ({video.duration:.2f} s) |",
-            f"| Resolution | {video.width}×{video.height} @ {video.fps:.2f} fps |",
-            f"| Codecs | video `{_esc(video.video_codec or '–')}`, audio `{_esc(video.audio_codec or 'none')}` |",
-            f"| Audio stream | {'yes' if video.has_audio else 'no'} ({video.sample_rate} Hz, {video.channels} ch) |",
+            f"| Thời lượng | {format_clock(video.duration)} ({video.duration:.2f} giây) |",
+            f"| Độ phân giải | {video.width}×{video.height} @ {video.fps:.2f} fps |",
+            f"| Codec | video `{_esc(video.video_codec or '–')}`, audio `{_esc(video.audio_codec or 'không có')}` |",
+            f"| Track âm thanh | {'có' if video.has_audio else 'không'} ({video.sample_rate} Hz, {video.channels} kênh) |",
             "",
         ]
     else:
-        lines += ["No video imported.", ""]
+        lines += ["Chưa nhập video.", ""]
 
     # ---------------------------------------------------------- analysis
-    lines += ["## 2. AI video analysis", ""]
+    lines += ["## 2. Phân tích video (AI)", ""]
     if analysis is not None:
         info = analysis.provider_info or {}
+        mode_vi = "AI (mô hình thị giác/ngôn ngữ)" if info.get("mode") == "ai" else "heuristic cục bộ (offline)"
         lines += [
-            f"- Analysis mode: **{info.get('mode', 'heuristic')}** — vision: `{info.get('vision', 'none')}`, "
-            f"language model: `{info.get('llm', 'none')}`, cached result: `{info.get('cached', False)}`",
-            f"- Analyzer version: {analysis.analyzer_version or '–'}",
+            f"- Chế độ phân tích: **{mode_vi}** — vision: `{info.get('vision', 'none')}`, "
+            f"language model: `{info.get('llm', 'none')}`, dùng cache: `{'có' if info.get('cached') else 'không'}`",
+            f"- Phiên bản bộ phân tích: {analysis.analyzer_version or '–'}",
         ]
         stt = info.get("stt") or {}
         if stt:
             note = stt.get("note") or ""
-            lines.append(f"- Speech-to-text: `{stt.get('provider', 'none')}` {('— ' + _esc(note)) if note else ''}")
+            lines.append(f"- Nhận dạng giọng nói (STT): `{stt.get('provider', 'none')}` {('— ' + _esc(note)) if note else ''}")
         if analysis.summary:
-            lines += ["", f"**Summary:** {analysis.summary}"]
+            lines += ["", f"**Tóm tắt:** {analysis.summary}"]
         if analysis.emotional_arc:
-            lines += ["", f"**Emotional arc:** {analysis.emotional_arc}"]
-        lines += ["", "### Scenes", "", "| # | Start | End | Environment | Emotion | Mood | Energy | Importance | Dialogue | Description |", "|---|---|---|---|---|---|---|---|---|---|"]
+            arc = " → ".join(emotion_vi(part.strip()) for part in str(analysis.emotional_arc).split("→"))
+            lines += ["", f"**Cung bậc cảm xúc:** {arc}"]
+        lines += [
+            "", "### Cảnh", "",
+            "| # | Bắt đầu | Kết thúc | Bối cảnh | Cảm xúc | Tâm trạng | Năng lượng | Độ quan trọng | Hội thoại | Mô tả |",
+            "|---|---|---|---|---|---|---|---|---|---|",
+        ]
         for scene in analysis.scenes:
             lines.append(
-                f"| {scene.index + 1} | {scene.start:.2f}s | {scene.end:.2f}s | {_esc(scene.environment)} | {_esc(scene.emotion)} | "
-                f"{_esc(scene.mood)} | {scene.energy:.2f} | {scene.importance:.2f} | "
-                f"{'yes' if scene.dialogue_present else 'no'} ({scene.dialogue_density:.0%}) | {_esc(scene.description)[:220]} |"
+                f"| {scene.index + 1} | {scene.start:.2f}s | {scene.end:.2f}s | {_esc(env_vi(scene.environment))} | "
+                f"{_esc(emotion_vi(scene.emotion))} | {_esc(mood_vi(scene.mood) or '–')} | {scene.energy:.2f} | "
+                f"{scene.importance:.2f} | {'có' if scene.dialogue_present else 'không'} ({scene.dialogue_density:.0%}) | "
+                f"{_esc(scene.description)[:240]} |"
             )
         lines.append("")
         if analysis.key_moments:
-            lines += ["### Key moments", "", "| Time | End | Type | Importance | Description |", "|---|---|---|---|---|"]
+            lines += ["### Khoảnh khắc quan trọng", "", "| Thời điểm | Kết thúc | Loại | Độ quan trọng | Mô tả |", "|---|---|---|---|---|"]
             for moment in analysis.key_moments[:20]:
                 lines.append(
-                    f"| {float(moment.get('time', 0.0)):.2f}s | {float(moment.get('end', 0.0)):.2f}s | {_esc(moment.get('type', ''))} | "
-                    f"{_fmt_num(moment.get('importance'), 2)} | {_esc(moment.get('description', ''))[:180]} |"
+                    f"| {float(moment.get('time', 0.0)):.2f}s | {float(moment.get('end', 0.0)):.2f}s | "
+                    f"{_esc(moment_type_vi(moment.get('type', '')))} | {_fmt_num(moment.get('importance'), 2)} | "
+                    f"{_esc(moment.get('description', ''))[:180]} |"
                 )
             lines.append("")
         if analysis.transcript:
-            lines += [f"### Transcript ({len(analysis.transcript)} segment(s), speakers: {', '.join(analysis.speakers) or 'n/a'})", "", "| Start | End | Speaker | Key | Text |", "|---|---|---|---|---|"]
+            speakers = ", ".join(analysis.speakers) or "không rõ"
+            lines += [f"### Lời thoại ({len(analysis.transcript)} đoạn, người nói: {speakers})", "", "| Bắt đầu | Kết thúc | Người nói | Câu quan trọng | Nội dung |", "|---|---|---|---|---|"]
             for seg in analysis.transcript[:25]:
                 lines.append(f"| {seg.start:.2f}s | {seg.end:.2f}s | {_esc(seg.speaker)} | {'★' if seg.is_key_statement else ''} | {_esc(seg.text)[:200]} |")
             if len(analysis.transcript) > 25:
-                lines += ["", f"*…and {len(analysis.transcript) - 25} more segment(s) in the project file.*"]
+                lines += ["", f"*…và {len(analysis.transcript) - 25} đoạn khác trong file project.*"]
             lines.append("")
         else:
-            lines += ["*No transcript available (speech-to-text provider not configured, or no speech detected).*", ""]
+            lines += ["*Chưa có lời thoại (chưa cấu hình STT hoặc video không có giọng nói).*", ""]
     else:
-        lines += ["No analysis available.", ""]
+        lines += ["Chưa có dữ liệu phân tích.", ""]
 
     # ------------------------------------------------------------- design
-    lines += ["## 3. Sound design plan", ""]
+    lines += ["## 3. Kế hoạch thiết kế âm thanh", ""]
     if design is not None:
         preset = get_design_preset(design.preset_id)
         approved_n = sum(1 for c in design.clips if c.status == "approved")
         proposed_n = sum(1 for c in design.clips if c.status == "proposed")
         rejected_n = sum(1 for c in design.clips if c.status == "rejected")
+        mode_label = "Tự động (Auto)" if design.mode == "auto" else "Director (duyệt đề xuất)"
         lines += [
             f"- Preset: **{preset.get('name', design.preset_id)}** (`{design.preset_id}`) — {_esc(preset.get('description', ''))}",
-            f"- Mode: **{design.mode}**",
-            f"- Clips: {len(design.clips)} total — {approved_n} approved, {proposed_n} proposed, {rejected_n} rejected",
+            f"- Chế độ: **{mode_label}**",
+            f"- Clip: {len(design.clips)} tổng — {approved_n} đã duyệt, {proposed_n} chờ duyệt, {rejected_n} bị loại",
         ]
-        if design.stats.get("generated_at"):
-            lines.append(f"- Generated: {design.stats.get('generated_at')}")
+        stats = design.stats or {}
+        if stats.get("dialogue_enabled") is False:
+            lines.append("- Âm thanh gốc của video: **đang TẮT** (không có giọng nói trong bản mix)")
+        elif design.voice.enabled:
+            lines.append("- Âm thanh gốc của video: **bật**, có tăng cường giọng nói bằng AI (track A2)")
+        elif video is not None and video.has_audio:
+            lines.append("- Âm thanh gốc của video: **bật**, dùng giọng gốc chưa xử lý (track A1)")
+        gain = float(stats.get("dialogue_gain_db", 0.0) or 0.0)
+        if abs(gain) > 0.01:
+            lines.append(f"- Âm lượng giọng nói (âm thanh gốc): {gain:+.1f} dB")
+        if stats.get("generated_at"):
+            lines.append(f"- Tạo lúc: {stats.get('generated_at')}")
         lines.append("")
         if design.notes:
-            lines += ["**Director notes**", ""] + [f"- {_esc(note)}" for note in design.notes] + [""]
+            lines += ["**Ghi chú của đạo diễn âm thanh**", ""] + [f"- {_esc(note)}" for note in design.notes] + [""]
         order = {tid: i for i, tid in enumerate(TRACK_ORDER)}
         for track in sorted(design.tracks, key=lambda t: order.get(t.id, 99)):
             clips = sorted([c for c in design.clips if c.track == track.id], key=lambda c: c.start)
@@ -151,103 +189,111 @@ def build_sound_design_report(
                 continue
             flags = []
             if track.muted:
-                flags.append("muted")
+                flags.append("đang tắt (muted)")
             if track.solo:
                 flags.append("solo")
             if abs(track.gain_db) > 0.01:
                 flags.append(f"{track.gain_db:+.1f} dB")
-            lines += [f"### {track.name}" + (f" ({', '.join(flags)})" if flags else ""), "",
-                      "| Start | End | Sound | Gain | Fade in/out | Loop | Status | Why |", "|---|---|---|---|---|---|---|---|"]
+            lines += [
+                f"### {track_vi(track.id)}" + (f" ({', '.join(flags)})" if flags else ""), "",
+                "| Bắt đầu | Kết thúc | Âm thanh | Âm lượng | Fade vào/ra | Lặp | Trạng thái | Lý do |",
+                "|---|---|---|---|---|---|---|---|",
+            ]
             for clip in clips:
                 fades = f"{clip.fade_in:.2f}/{clip.fade_out:.2f} s"
                 lines.append(
                     f"| {clip.start:.2f}s | {clip.end:.2f}s | {_esc(clip.name)} | {clip.gain_db:+.1f} dB | {fades} | "
-                    f"{'yes' if clip.loop else 'no'} | {clip.status} | {_esc(clip.reason)[:200]} |"
+                    f"{'có' if clip.loop else 'không'} | {status_vi(clip.status)} | {_esc(clip.reason)[:220]} |"
                 )
             lines.append("")
     else:
-        lines += ["No sound design has been generated yet.", ""]
+        lines += ["Chưa tạo thiết kế âm thanh.", ""]
 
     # ------------------------------------------------------------- voice
-    lines += ["## 4. Voice enhancement", ""]
+    lines += ["## 4. Tăng cường giọng nói", ""]
     if design is not None:
         voice = design.voice
-        if voice.enabled:
+        stats = design.stats or {}
+        if stats.get("dialogue_enabled") is False:
+            lines += ["- Âm thanh gốc của video đang **tắt** — giọng nói không được đưa vào bản mix.", ""]
+        elif voice.enabled:
             lines += [
-                f"- Profile: **{voice.profile}** — denoise {voice.denoise_strength:.2f}, hum removal {'on' if voice.hum_removal else 'off'}, "
-                f"EQ presence {voice.presence_db:+.1f} dB / low-mid {voice.lowmid_cut_db:+.1f} dB, compressor ratio {voice.comp_ratio:.1f} "
-                f"@ {voice.comp_threshold_db:.0f} dB, de-esser {voice.deess_strength:.2f}, target {voice.normalize_lufs} LUFS",
+                f"- Hồ sơ: **{voice.profile}** — khử ồn {voice.denoise_strength:.2f}, khử ù {'bật' if voice.hum_removal else 'tắt'}, "
+                f"EQ presence {voice.presence_db:+.1f} dB / low-mid {voice.lowmid_cut_db:+.1f} dB, nén tỉ lệ {voice.comp_ratio:.1f} "
+                f"@ {voice.comp_threshold_db:.0f} dB, de-esser {voice.deess_strength:.2f}, mục tiêu {voice.normalize_lufs} LUFS",
                 "",
             ]
         else:
-            lines += ["- Voice enhancement is **disabled** — the original camera audio is used as the dialogue bus.", ""]
+            lines += ["- Tăng cường giọng nói đang **tắt** — dùng giọng gốc (âm thanh camera) làm bus hội thoại.", ""]
         rep = getattr(render, "processed_dialogue_report", None) if render is not None else None
         if rep:
-            lines += ["| Metric | Before | After |", "|---|---|---|",
-                      f"| Integrated loudness | {_fmt_num(rep.get('loudness_before_lufs'), 2, ' LUFS')} | {_fmt_num(rep.get('loudness_after_lufs'), 2, ' LUFS')} |",
-                      f"| Noise floor (quietest 10% frames) | {_fmt_num(rep.get('noise_floor_before_db'), 2, ' dBFS')} | {_fmt_num(rep.get('noise_floor_after_db'), 2, ' dBFS')} |",
-                      "",
-                      f"- Hum detected: {rep.get('hum_detected_hz') or 'none'}; clipping events detected in source: {rep.get('clipping_events', 0)}; "
-                      f"normalisation gain applied: {_fmt_num(rep.get('gain_applied_db'), 2, ' dB')}; processing time: {_fmt_num(rep.get('processing_seconds'), 2, ' s')}",
-                      ""]
+            lines += [
+                "| Chỉ số | Trước | Sau |", "|---|---|---|",
+                f"| Loudness tổng hợp | {_fmt_num(rep.get('loudness_before_lufs'), 2, ' LUFS')} | {_fmt_num(rep.get('loudness_after_lufs'), 2, ' LUFS')} |",
+                f"| Nền ồn (10% khung yên nhất) | {_fmt_num(rep.get('noise_floor_before_db'), 2, ' dBFS')} | {_fmt_num(rep.get('noise_floor_after_db'), 2, ' dBFS')} |",
+                "",
+                f"- Phát hiện ù điện: {rep.get('hum_detected_hz') or 'không'} Hz; số lần nguồn bị vỡ tiếng (clipping): {rep.get('clipping_events', 0)}; "
+                f"gain chuẩn hoá: {_fmt_num(rep.get('gain_applied_db'), 2, ' dB')}; thời gian xử lý: {_fmt_num(rep.get('processing_seconds'), 2, ' giây')}",
+                "",
+            ]
     else:
         lines += ["–", ""]
 
     # ------------------------------------------------------ mixing/master
-    lines += ["## 5. Mixing and mastering", ""]
+    lines += ["## 5. Trộn & làm chủ âm thanh (mixing & mastering)", ""]
     if design is not None:
         duck = design.ducking
         master = design.master
         lines += [
-            f"- Ducking: {'enabled' if duck.enabled else 'disabled'} — music {duck.music_db:+.1f} dB, ambient {duck.ambient_db:+.1f} dB, "
-            f"cinematic {duck.cinematic_db:+.1f} dB while dialogue is above {duck.threshold_db:.0f} dBFS "
+            f"- Ducking (tự hạ nền khi có giọng): {'bật' if duck.enabled else 'tắt'} — nhạc {duck.music_db:+.1f} dB, môi trường {duck.ambient_db:+.1f} dB, "
+            f"hiệu ứng {duck.sfx_db:+.1f} dB, lớp điện ảnh {duck.cinematic_db:+.1f} dB khi giọng nói trên {duck.threshold_db:.0f} dBFS "
             f"(attack {duck.attack:.2f}s, release {duck.release:.2f}s)",
-            f"- Mastering: preset `{master.preset}` — target {master.target_lufs} LUFS, true peak ceiling {master.true_peak_db} dBTP, "
-            f"high-pass {master.highpass_hz:.0f} Hz, limiter {'on' if master.limiter else 'off'}, {master.sample_rate} Hz / {master.bit_depth}-bit",
+            f"- Mastering: preset `{master.preset}` — mục tiêu {master.target_lufs} LUFS, trần true-peak {master.true_peak_db} dBTP, "
+            f"high-pass {master.highpass_hz:.0f} Hz, limiter {'bật' if master.limiter else 'tắt'}, {master.sample_rate} Hz / {master.bit_depth}-bit",
             "",
         ]
     if render is not None:
-        l = render.loudness or {}
+        loud = render.loudness or {}
         pre = render.pre_master_loudness or {}
         lines += [
-            "### Loudness summary", "",
-            "| Metric | Pre-master | Final mix |", "|---|---|---|",
-            f"| Integrated loudness | {_fmt_lufs(pre)} | {_fmt_lufs(l)} |",
-            f"| Short-term max | {_fmt_num(pre.get('short_term_max_lufs'), 1, ' LUFS')} | {_fmt_num(l.get('short_term_max_lufs'), 1, ' LUFS')} |",
-            f"| Loudness range (LRA) | {_fmt_num(pre.get('loudness_range_lu'), 1, ' LU')} | {_fmt_num(l.get('loudness_range_lu'), 1, ' LU')} |",
-            f"| True peak | {_fmt_num(pre.get('true_peak_db'), 2, ' dBTP')} | {_fmt_num(l.get('true_peak_db'), 2, ' dBTP')} |",
-            f"| Sample peak | {_fmt_num(pre.get('sample_peak_db'), 2, ' dBFS')} | {_fmt_num(l.get('sample_peak_db'), 2, ' dBFS')} |",
+            "### Tổng hợp loudness", "",
+            "| Chỉ số | Trước mastering | Bản mix cuối |", "|---|---|---|",
+            f"| Loudness tổng hợp (integrated) | {_fmt_lufs(pre)} | {_fmt_lufs(loud)} |",
+            f"| Đỉnh ngắn hạn (short-term max) | {_fmt_num(pre.get('short_term_max_lufs'), 1, ' LUFS')} | {_fmt_num(loud.get('short_term_max_lufs'), 1, ' LUFS')} |",
+            f"| Dải loudness (LRA) | {_fmt_num(pre.get('loudness_range_lu'), 1, ' LU')} | {_fmt_num(loud.get('loudness_range_lu'), 1, ' LU')} |",
+            f"| True peak | {_fmt_num(pre.get('true_peak_db'), 2, ' dBTP')} | {_fmt_num(loud.get('true_peak_db'), 2, ' dBTP')} |",
+            f"| Đỉnh mẫu (sample peak) | {_fmt_num(pre.get('sample_peak_db'), 2, ' dBFS')} | {_fmt_num(loud.get('sample_peak_db'), 2, ' dBFS')} |",
             "",
-            f"- Master gain applied: {render.master_gain_db:+.2f} dB; limiter iterations: {render.limiter_iterations}; render time: {render.render_seconds:.2f} s",
+            f"- Gain mastering đã áp dụng: {render.master_gain_db:+.2f} dB; số vòng limiter: {render.limiter_iterations}; thời gian render: {render.render_seconds:.2f} giây",
             "",
         ]
         if render.stem_loudness:
-            lines += ["### Stems (post-fader, post-automation/ducking, pre-mastering)", "", "| Track | Integrated | Peak (sample) |", "|---|---|---|"]
+            lines += ["### Các stem (sau fader/automation/ducking, trước mastering)", "", "| Track | Loudness tổng hợp | Đỉnh mẫu |", "|---|---|---|"]
             for track_id in TRACK_ORDER:
                 if track_id in render.stem_loudness:
                     st = render.stem_loudness[track_id]
-                    lines.append(f"| {track_id} | {_fmt_lufs(st)} | {_fmt_num(st.get('sample_peak_db'), 2, ' dBFS')} |")
+                    lines.append(f"| {track_vi(track_id)} | {_fmt_lufs(st)} | {_fmt_num(st.get('sample_peak_db'), 2, ' dBFS')} |")
             lines.append("")
         if render.warnings:
-            lines += ["**Render warnings**", ""] + [f"- {_esc(w)}" for w in render.warnings] + [""]
+            lines += ["**Cảnh báo khi render**", ""] + [f"- {_esc(w)}" for w in render.warnings] + [""]
 
     # ---------------------------------------------------------------- QC
-    lines += ["## 6. Quality control", ""]
+    lines += ["## 6. Kiểm tra chất lượng (QC)", ""]
     if qc is not None:
-        lines += [f"**Status: {qc.status}** — {len(qc.errors)} error(s), {len(qc.warnings)} warning(s)", ""]
+        lines += [f"**Kết quả: {qc_status_vi(qc.status)} ({qc.status})** — {len(qc.errors)} lỗi, {len(qc.warnings)} cảnh báo", ""]
         if qc.issues:
-            lines += ["| Severity | Code | Time | Message | Suggestion |", "|---|---|---|---|---|"]
+            lines += ["| Mức độ | Mã | Thời điểm | Nội dung | Gợi ý |", "|---|---|---|---|---|"]
             for issue in qc.issues:
                 t = f"{issue.time:.2f}s" if issue.time is not None else ""
-                lines.append(f"| {issue.severity} | {issue.code} | {t} | {_esc(issue.message)} | {_esc(issue.suggestion)} |")
+                lines.append(f"| {severity_vi(issue.severity)} | {issue.code} | {t} | {_esc(issue.message)} | {_esc(issue.suggestion)} |")
             lines.append("")
         else:
-            lines += ["No issues found.", ""]
+            lines += ["Không phát hiện vấn đề nào.", ""]
     else:
-        lines += ["QC has not been run yet (run Render Preview or Export).", ""]
+        lines += ["Chưa chạy QC (hãy bấm Render Preview hoặc Export).", ""]
 
     # ------------------------------------------------------------ licensing
-    lines += ["## 7. Audio assets and licensing", ""]
+    lines += ["## 7. Âm thanh & bản quyền", ""]
     seen: dict[str, dict] = {}
     if design is not None:
         for clip in design.clips:
@@ -260,48 +306,48 @@ def build_sound_design_report(
                         asset = None
                 seen[clip.asset_id] = {
                     "name": clip.name, "path": clip.source_path,
-                    "license": getattr(asset, "license", "") or "not recorded",
-                    "attribution": getattr(asset, "attribution", "") or "not recorded",
+                    "license": getattr(asset, "license", "") or "chưa ghi",
+                    "attribution": getattr(asset, "attribution", "") or "chưa ghi",
                 }
     if seen:
-        lines += ["| Asset | License | Attribution | Path |", "|---|---|---|---|"]
+        lines += ["| Âm thanh | Giấy phép | Ghi nguồn | Đường dẫn |", "|---|---|---|---|"]
         for item in sorted(seen.values(), key=lambda x: x["name"].lower()):
             lines.append(f"| {_esc(item['name'])} | {_esc(item['license'])} | {_esc(item['attribution'])} | `{_esc(item['path'])}` |")
         lines.append("")
     else:
-        lines += ["No library assets used.", ""]
+        lines += ["Không dùng asset nào từ thư viện.", ""]
 
-    lines += ["---", f"*{APP_NAME} v{__version__} — report generated automatically. Verify levels and licensing before publishing.*", ""]
+    lines += ["---", f"*{APP_NAME} v{__version__} — báo cáo được tạo tự động. Hãy kiểm tra lại âm lượng và bản quyền trước khi xuất bản.*", ""]
     return "\n".join(lines)
 
 
 def build_qc_report(qc: Any) -> str:
     lines = [
-        "# Quality Control Report",
+        "# Báo cáo kiểm tra chất lượng (QC)",
         "",
-        f"*Generated {now_iso()} · {APP_NAME} v{__version__}*",
+        f"*Tạo lúc {now_iso()} · {APP_NAME} v{__version__}*",
         "",
-        f"## Status: {qc.status}",
+        f"## Trạng thái: {qc_status_vi(qc.status)} ({qc.status})",
         "",
-        f"- Errors: {len(qc.errors)}",
-        f"- Warnings: {len(qc.warnings)}",
-        f"- Total issues: {len(qc.issues)}",
+        f"- Lỗi: {len(qc.errors)}",
+        f"- Cảnh báo: {len(qc.warnings)}",
+        f"- Tổng số vấn đề: {len(qc.issues)}",
         "",
     ]
     stats = qc.stats or {}
     if stats:
-        lines += ["## Stats", "", "| Key | Value |", "|---|---|"]
+        lines += ["## Thông số", "", "| Khoá | Giá trị |", "|---|---|"]
         for key, value in stats.items():
             lines.append(f"| {key} | {_esc(value)} |")
         lines.append("")
     if qc.issues:
-        lines += ["## Issues", "", "| Severity | Code | Time | Message | Suggestion |", "|---|---|---|---|---|"]
+        lines += ["## Vấn đề", "", "| Mức độ | Mã | Thời điểm | Nội dung | Gợi ý |", "|---|---|---|---|---|"]
         for issue in qc.issues:
             t = f"{issue.time:.2f}s" if issue.time is not None else ""
-            lines.append(f"| {issue.severity} | {issue.code} | {t} | {_esc(issue.message)} | {_esc(issue.suggestion)} |")
+            lines.append(f"| {severity_vi(issue.severity)} | {issue.code} | {t} | {_esc(issue.message)} | {_esc(issue.suggestion)} |")
         lines.append("")
     else:
-        lines += ["No issues found.", ""]
+        lines += ["Không phát hiện vấn đề nào.", ""]
     return "\n".join(lines)
 
 

@@ -4,9 +4,40 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.2.0] - 2026-12-26
+
+### Changed — simplified desktop UI + Vietnamese scene/report content
+
+- **Simplified UI for reliability**: the custom interactive timeline was replaced by a
+  read-only, click-to-select overview (`SimpleTimeline`) whose clips are clipped to the
+  content area, so they can never overdraw the A1–A6 track labels (fixed the reported
+  overlap bug), plus a standard clip table. Editing happens in the right-hand panel
+  (start / duration / volume / fade in / fade out) — no drag/trim/dropdown/zoom/scroll
+  controls to break. Removed from the UI: Director-mode decisions, Regenerate Section,
+  Undo/Redo, Duplicate/Split/Replace-asset, pitch/intensity/loop/in-point fields and
+  Preview Track. Those engine features remain available through the CLI except
+  regenerate (CLI has no regenerate command).
+- **New "Âm thanh gốc của video" (original video audio) controls**: turn the video's
+  original dialogue on/off, toggle AI voice enhancement, set the dialogue volume
+  (−24…+12 dB), and preview original vs enhanced voice. Stored in `design.stats`
+  (`dialogue_enabled`, `dialogue_gain_db`) and preserved across Generate / Regenerate.
+- **Vietnamese content**: scenes tab, sound-plan tab, design + QC reports, clip reasons,
+  director notes and QC messages are now in Vietnamese (new `app/core/labels_vi.py`);
+  CLI commands and technical identifiers stay English.
+- Reports exported in the Premiere package are Vietnamese as well (file names and JSON
+  keys unchanged).
+
+### Engine
+
+- New `sound_designer.apply_dialogue_settings(project, dialogue_enabled, voice_enabled,
+  dialogue_gain_db)`; `sync_dialogue_clips` now also mutes A2 when voice enhancement is off.
+- `ProjectManager.generate_design` keeps the dialogue on/off + volume settings across
+  regenerations.
+- New test for original-audio controls (89 tests total).
+
 ## [0.1.0] - 2026-12-26
 
-First public milestone: a working headless sound-design engine + CLI, a
+First public milestone (0.1.0): a working headless sound-design engine + CLI, a
 Premiere-ready exporter, a PySide6 desktop interface (implemented, runtime
 verification pending on a real Qt display) and the project documentation.
 

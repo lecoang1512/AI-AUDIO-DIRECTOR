@@ -168,7 +168,7 @@ class LeftPanel(QFrame):
         self.generate_btn = QPushButton("Generate Sound Design", self)
         self.generate_btn.setProperty("class", "accent")
         self.generate_btn.setObjectName("GenerateButton")
-        self.generate_btn.setToolTip("Build music, SFX and ambience with the selected preset and mode (F6)")
+        self.generate_btn.setToolTip("Build music, SFX and ambience with the selected preset (F6)")
         layout.addWidget(self.generate_btn)
 
         library_title = QLabel("AUDIO LIBRARY", self)

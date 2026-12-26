@@ -22,6 +22,7 @@ from app.ai import prompts
 from app.ai.client import AIProviderError, OpenAICompatibleClient, image_data_uri
 from app.audio import io
 from app.core.config import AppConfig
+from app.core.labels_vi import env_vi
 from app.core.models import (
     AnalysisResult,
     Scene,
@@ -516,19 +517,19 @@ class VideoAnalyzer:
 
     @staticmethod
     def _heuristic_summary(result: AnalysisResult, profile: Optional[dict]) -> str:
-        environments = sorted({s.environment for s in result.scenes if s.environment})
+        environments = sorted({env_vi(s.environment) for s in result.scenes if s.environment})
         dialogue_bits = []
         if result.transcript:
-            dialogue_bits.append(f"transcript with {len(result.transcript)} segment(s)")
+            dialogue_bits.append(f"lời thoại {len(result.transcript)} đoạn/câu")
         if profile is not None and len(profile["speech"]):
             ratio = float(np.mean(profile["speech"]))
             if ratio > 0.05:
-                dialogue_bits.append(f"speech-like audio in ~{ratio:.0%} of frames")
-        dialogue = ", ".join(dialogue_bits) if dialogue_bits else "no speech detected"
+                dialogue_bits.append(f"âm thanh dạng giọng nói ở ~{ratio:.0%} khung hình")
+        dialogue = ", ".join(dialogue_bits) if dialogue_bits else "không phát hiện giọng nói"
         return (
-            f"{len(result.scenes)} scene(s) across {result.duration:.1f}s. "
-            f"Environments (heuristic or AI): {', '.join(environments) or 'unknown'}. Dialogue: {dialogue}. "
-            "Analysis used local heuristics - connect AI providers in Settings for richer scene understanding."
+            f"{len(result.scenes)} cảnh trong {result.duration:.1f} giây. "
+            f"Bối cảnh (theo heuristic hoặc AI): {', '.join(environments) or 'chưa rõ'}. Lời thoại: {dialogue}. "
+            "Phân tích đang dùng heuristic cục bộ — kết nối nhà cung cấp AI trong Settings để hiểu cảnh tốt hơn."
         )
 
     @staticmethod

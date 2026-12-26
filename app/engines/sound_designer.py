@@ -25,7 +25,7 @@ from app.core.presets import (
     mastering_settings_from_preset,
     voice_settings_from_profile,
 )
-from app.core.util import now_iso, run_with_progress
+from app.core.util import clamp, now_iso, run_with_progress
 from app.engines import ambient_designer, music_director, sfx_selector
 
 DIALOGUE_ROLES = ("dialogue", "dialogue_processed")
@@ -55,7 +55,7 @@ def sync_dialogue_clips(project: Project, design: SoundDesign) -> None:
         track="A1", asset_id=None, source_path=video.path, name="Original dialogue",
         start=0.0, duration=round(float(video.duration), 3), role="dialogue",
         source_kind=SOURCE_KIND_VIDEO_AUDIO, status=STATUS_APPROVED,
-        reason="Original camera audio (unprocessed reference / dialogue when voice enhancement is off).",
+        reason="Âm thanh gốc của video (giọng gốc chưa xử lý — dùng khi tắt tăng cường giọng nói).",
     )
     design.clips.insert(0, raw_clip)
     track_a1 = find_track(design, "A1")
@@ -66,7 +66,7 @@ def sync_dialogue_clips(project: Project, design: SoundDesign) -> None:
             track="A2", asset_id=None, source_path=video.path, name="Enhanced dialogue",
             start=0.0, duration=round(float(video.duration), 3), role="dialogue_processed",
             source_kind=SOURCE_KIND_VIDEO_AUDIO_PROCESSED, status=STATUS_APPROVED,
-            reason=f"Voice-enhanced dialogue bus ('{design.voice.profile}' profile): denoise, de-hum, EQ, compression, loudness normalisation.",
+            reason=f"Giọng nói đã tăng cường bằng AI (hồ sơ '{design.voice.profile}'): khử ồn, khử ù, EQ, nén, chuẩn hoá âm lượng.",
         )
         design.clips.insert(1, processed)
         track_a2 = find_track(design, "A2")
@@ -75,6 +75,9 @@ def sync_dialogue_clips(project: Project, design: SoundDesign) -> None:
     else:
         if track_a1:
             track_a1.muted = False
+        track_a2 = find_track(design, "A2")
+        if track_a2:
+            track_a2.muted = True
 
 
 def build_base_design(project: Project, preset_id: Optional[str] = None, mode: str = "auto") -> SoundDesign:
@@ -90,7 +93,41 @@ def build_base_design(project: Project, preset_id: Optional[str] = None, mode: s
         cinematic_db=float(preset.get("cinematic_duck_db", 0.0)),
         sfx_db=float(preset.get("sfx_duck_db", -4.0)),
     )
+    design.stats = {"dialogue_enabled": True, "dialogue_gain_db": 0.0}
     sync_dialogue_clips(project, design)
+    return design
+
+
+def apply_dialogue_settings(
+    project: Project,
+    dialogue_enabled: Optional[bool] = None,
+    voice_enabled: Optional[bool] = None,
+    dialogue_gain_db: Optional[float] = None,
+) -> SoundDesign:
+    """Điều khiển âm thanh gốc của video (giọng gốc): bật/tắt, tăng cường AI, âm lượng.
+
+    Trạng thái được lưu trong ``design.stats`` (dialogue_enabled, dialogue_gain_db) và
+    đồng bộ track A1/A2 (clip, mute, gain) để mixer render đúng.
+    """
+    design = project.design
+    if design is None:
+        raise ValueError("There is no sound design yet.")
+    stats = design.stats if isinstance(design.stats, dict) else {}
+    design.stats = stats
+    enabled = bool(stats.get("dialogue_enabled", True)) if dialogue_enabled is None else bool(dialogue_enabled)
+    voice_on = bool(design.voice.enabled) if voice_enabled is None else bool(voice_enabled)
+    gain = float(stats.get("dialogue_gain_db", 0.0)) if dialogue_gain_db is None else float(dialogue_gain_db)
+    gain = float(clamp(gain, -24.0, 12.0))
+    design.voice.enabled = voice_on
+    sync_dialogue_clips(project, design)
+    for track_id in ("A1", "A2"):
+        track = find_track(design, track_id)
+        if track is not None:
+            track.gain_db = gain
+            if not enabled:
+                track.muted = True
+    stats["dialogue_enabled"] = enabled
+    stats["dialogue_gain_db"] = gain
     return design
 
 
@@ -135,6 +172,8 @@ def generate_sound_design(
         "ambient_clips": len(ambient_clips),
         "cinematic_clips": sum(1 for c in sfx_clips if c.role == "cinematic"),
         "variant": variant,
+        "dialogue_enabled": True,
+        "dialogue_gain_db": 0.0,
     }
     run_with_progress(progress, 100, "Sound design ready")
     return design
@@ -268,11 +307,16 @@ def apply_design_settings(project: Project, changes: dict[str, Any]) -> SoundDes
             setattr(design.master, field_name, float(changes[field_name]))
     if changes.get("limiter") is not None:
         design.master.limiter = bool(changes["limiter"])
-    sync_dialogue_clips(project, design)
+    apply_dialogue_settings(
+        project,
+        dialogue_enabled=changes.get("dialogue_enabled"),
+        voice_enabled=design.voice.enabled,
+        dialogue_gain_db=changes.get("dialogue_gain_db"),
+    )
     if preset_changed:
         design.notes.append(
-            f"Preset changed to '{get_design_preset(design.preset_id).get('name')}'. "
-            "Mastering/voice settings updated; press Generate Sound Design to re-plan clips with the new preset."
+            f"Đã đổi preset sang '{get_design_preset(design.preset_id).get('name')}' — cài đặt mastering/giọng đã cập nhật. "
+            "Bấm Generate Sound Design để tạo lại các clip theo preset mới."
         )
         design.notes = design.notes[-24:]
     return design

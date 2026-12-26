@@ -57,9 +57,9 @@ def aggregate_features(feature_list: Iterable[dict]) -> dict:
 
 
 def classify_environment(features: dict) -> tuple[str, float, str]:
-    """Return ``(environment, confidence, reason_fragment)`` from colour heuristics."""
+    """Trả về ``(environment, confidence, reason_fragment)`` theo heuristic màu sắc."""
     if not features:
-        return "unknown", 0.0, "no visual features"
+        return "unknown", 0.0, "không có đặc trưng hình ảnh"
     brightness = float(features.get("brightness", 0.4))
     saturation = float(features.get("saturation", 0.3))
     green = float(features.get("green_ratio", 0.0))
@@ -68,34 +68,36 @@ def classify_environment(features: dict) -> tuple[str, float, str]:
     dark = float(features.get("dark_ratio", 0.0))
     warm = float(features.get("warm_ratio", 0.0))
     if green > 0.22:
-        return "forest", 0.5, "green vegetation colours"
+        return "forest", 0.5, "nhiều màu xanh cây cối"
     if blue > 0.45 and brightness > 0.35:
-        return "outdoor", 0.35, "blue / open-sky tones"
+        return "outdoor", 0.35, "tông xanh trời / không gian mở"
     if dark > 0.55:
-        return "night", 0.4, "dark low-key image"
+        return "night", 0.4, "khung hình tối"
     if gray > 0.30 and 0.24 < brightness < 0.68:
-        return "city", 0.4, "grey urban-like tones"
+        return "city", 0.4, "tông xám kiểu đô thị"
     if brightness > 0.66 and saturation < 0.18:
-        return "office", 0.4, "bright, low-saturation interior look"
+        return "office", 0.4, "nền sáng, ít màu (kiểu văn phòng)"
     if warm > 0.35 and brightness < 0.45:
-        return "indoor", 0.3, "dim warm interior colours"
+        return "indoor", 0.3, "màu ấm, ánh sáng yếu (trong nhà)"
     if saturation < 0.15:
-        return "indoor", 0.25, "low-saturation image"
-    return "unknown", 0.1, "no clear environment cue"
+        return "indoor", 0.25, "hình ảnh ít màu"
+    return "unknown", 0.1, "không có dấu hiệu bối cảnh rõ ràng"
 
 
 def heuristic_description(environment: str, confidence: float, reason: str, features: dict, motion: float) -> str:
+    from app.core.labels_vi import env_vi
+
     brightness = int(round(float(features.get("brightness", 0.0)) * 255))
-    motion_label = "low" if motion < 0.15 else ("medium" if motion < 0.45 else "high")
+    motion_label = "thấp" if motion < 0.15 else ("trung bình" if motion < 0.45 else "cao")
     if environment == "unknown":
         return (
-            f"Local heuristic analysis: environment unclear (brightness {brightness}/255, {motion_label} motion). "
-            "Connect an AI vision provider for scene understanding."
+            f"Phân tích cục bộ (heuristic): chưa xác định rõ bối cảnh (độ sáng {brightness}/255, "
+            f"chuyển động {motion_label}). Kết nối mô hình AI thị giác để hiểu cảnh tốt hơn."
         )
     return (
-        f"Local heuristic analysis: likely {environment} ({reason}, confidence {confidence:.0%}); "
-        f"brightness {brightness}/255, {motion_label} visual motion. "
-        "Connect an AI vision provider for reliable people/object/action detection."
+        f"Phân tích cục bộ (heuristic): có khả năng là {env_vi(environment)} ({reason}, "
+        f"độ tin cậy {confidence:.0%}); độ sáng {brightness}/255, chuyển động {motion_label}. "
+        "Kết nối mô hình AI thị giác để nhận diện người/vật/hành động chính xác hơn."
     )
 
 

@@ -29,6 +29,7 @@ from app.core.models import (
     AnalysisResult,
     AudioClip,
 )
+from app.core.labels_vi import env_vi, moment_type_vi
 from app.core.util import clamp
 
 CATEGORY_QUERIES: dict[str, list[str]] = {
@@ -108,7 +109,7 @@ def plan_sfx(
         candidates.append({
             "time": scene.start, "category": "transitions", "keywords": ["whoosh", "transition", "swipe"],
             "intensity": clamp(0.35 + 0.5 * float(scene.importance), 0.2, 0.9),
-            "reason": f"Scene transition {i} → {i + 1} ({prev.environment} → {scene.environment}).",
+            "reason": f"Chuyển cảnh {i} → {i + 1} ({env_vi(prev.environment)} → {env_vi(scene.environment)}).",
             "score": 0.75 + 0.2 * float(scene.importance), "track": "A4", "lead_frac": 0.35,
         })
 
@@ -128,7 +129,7 @@ def plan_sfx(
                 keywords = list(CATEGORY_QUERIES.get(cat, ["accent"]))
             candidates.append({
                 "time": t, "category": cat, "keywords": keywords, "intensity": intensity,
-                "reason": str(moment.get("reason") or f"AI sound suggestion for scene {scene.index + 1}."),
+                "reason": str(moment.get("reason") or f"Đề xuất từ AI thị giác cho cảnh {scene.index + 1}."),
                 "score": 1.0 + 0.3 * intensity, "track": "A4", "lead_frac": 0.25 if cat == "transitions" else 0.0,
             })
 
@@ -147,7 +148,7 @@ def plan_sfx(
             keywords = list(CATEGORY_QUERIES.get(cat, ["accent"]))
         candidates.append({
             "time": t, "category": cat, "keywords": keywords, "intensity": intensity,
-            "reason": str(hint.get("reason") or "Language-model sound suggestion."),
+            "reason": str(hint.get("reason") or "Đề xuất từ mô hình ngôn ngữ (LLM)."),
             "score": 0.95 + 0.3 * intensity, "track": "A4", "lead_frac": 0.15,
         })
 
@@ -166,7 +167,7 @@ def plan_sfx(
             candidates.append({
                 "time": t, "category": cat, "keywords": keywords,
                 "intensity": clamp(0.3 + v * 0.5, 0.2, 0.9),
-                "reason": f"Visual motion peak at {t:.1f}s suggests an accent.",
+                "reason": f"Chuyển động mạnh tại {t:.1f}s — thêm điểm nhấn âm thanh.",
                 "score": 0.45 + 0.3 * v, "track": "A4", "lead_frac": 0.2,
             })
 
@@ -176,7 +177,7 @@ def plan_sfx(
             if scene.emotion == "funny" and _in_range(scene.start + 0.2, range_):
                 candidates.append({
                     "time": scene.start + 0.2, "category": "ui", "keywords": ["pop", "comedy", "boing"],
-                    "intensity": 0.5, "reason": f"Comedic accent for the funny scene {scene.index + 1}.",
+                    "intensity": 0.5, "reason": f"Điểm nhấn hài hước cho cảnh {scene.index + 1}.",
                     "score": 0.6, "track": "A4", "lead_frac": 0.0,
                 })
 
@@ -200,14 +201,14 @@ def plan_sfx(
             candidates.append({
                 "time": t, "category": "impacts", "keywords": ["impact", "boom", "cinematic"],
                 "intensity": clamp(0.5 + 0.4 * importance, 0.3, 1.0),
-                "reason": f"Cinematic impact on the key moment '{kind}' at {t:.1f}s.",
+                "reason": f"Impact điện ảnh tại khoảnh khắc '{moment_type_vi(kind)}' ({t:.1f}s).",
                 "score": 0.85 + 0.4 * importance, "track": "A6", "lead_frac": 0.0, "layer": True,
             })
             if t >= 1.2:
                 candidates.append({
                     "time": t, "end_at": t, "category": "transitions", "keywords": ["riser", "rise", "build"],
                     "intensity": clamp(0.4 + 0.4 * importance, 0.3, 0.9),
-                    "reason": f"Riser building into the key moment at {t:.1f}s.",
+                    "reason": f"Riser dẫn vào khoảnh khắc quan trọng tại {t:.1f}s.",
                     "score": 0.7 + 0.3 * importance, "track": "A6", "lead_frac": 0.0, "layer": True,
                 })
 
@@ -241,7 +242,7 @@ def plan_sfx(
         if not hits:
             if category and category not in missing_categories:
                 missing_categories.add(category)
-                notes.append(f"No '{category}' sound-effect assets in the library - some suggestions were skipped.")
+                notes.append(f"Thư viện thiếu âm thanh hiệu ứng nhóm '{category}' — đã bỏ qua một vài đề xuất.")
             continue
         hits = sorted(hits, key=lambda h: (1 if h.asset.id in used_assets else 0, -h.score, h.asset.name.lower()))
         pick = hits[int(variant) % min(len(hits), 4)] if variant else hits[0]

@@ -166,7 +166,7 @@ class ExportQCTests(unittest.TestCase):
             ):
                 self.assertTrue((package / rel).is_file(), rel)
             report_md = (package / "Reports" / "sound_design_report.md").read_text(encoding="utf-8")
-            for snippet in ("Sound Design Report", "AI video analysis", "Sound design plan", "Loudness summary", "Quality control", "Audio assets and licensing", "Music for scene"):
+            for snippet in ("Báo cáo thiết kế âm thanh", "Phân tích video", "Kế hoạch thiết kế âm thanh", "Tổng hợp loudness", "Kiểm tra chất lượng (QC)", "Âm thanh & bản quyền", "Nhạc cho cảnh"):
                 self.assertIn(snippet, report_md)
             manifest_data = json.loads((package / "export_manifest.json").read_text(encoding="utf-8"))
             self.assertEqual(manifest_data["qc"]["status"], self.qc.status)
@@ -204,9 +204,9 @@ class ExportQCTests(unittest.TestCase):
         self.assertTrue(csv_text.startswith("track,role,status,start_s"))
         self.assertIn("Enhanced dialogue", csv_text)
         md = report_mod.build_sound_design_report(self.project, None, None)
-        self.assertIn("QC has not been run yet", md)
+        self.assertIn("Chưa chạy QC", md)
         qc_md = report_mod.build_qc_report(self.qc)
-        self.assertIn("Quality Control Report", qc_md)
+        self.assertIn("Báo cáo kiểm tra chất lượng (QC)", qc_md)
         self.assertIn(self.qc.status, qc_md)
         data = report_mod.build_report_json(self.project, self.render, self.qc)
         self.assertEqual(data["qc"]["status"], self.qc.status)

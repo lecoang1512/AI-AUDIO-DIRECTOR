@@ -70,7 +70,7 @@ class PipelineCliTests(unittest.TestCase):
             self.assertEqual(manifest["qc"]["status"], "PASS")
             self.assertAlmostEqual(manifest["loudness"]["final_mix"]["integrated_lufs"], -14.0, delta=0.5)
             self.assertLessEqual(manifest["loudness"]["final_mix"]["true_peak_db"], -1.0 + 0.05)
-            self.assertIn("Sound Design Report", (package / "Reports" / "sound_design_report.md").read_text(encoding="utf-8"))
+            self.assertIn("Báo cáo thiết kế âm thanh", (package / "Reports" / "sound_design_report.md").read_text(encoding="utf-8"))
 
             # saved project can be reused by other CLI commands
             mix_out = tmpdir / "mix.wav"

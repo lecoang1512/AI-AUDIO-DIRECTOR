@@ -26,6 +26,7 @@ from app.core.models import (
     AudioClip,
     Scene,
 )
+from app.core.labels_vi import emotion_vi, mood_vi
 from app.core.util import clamp
 from app.engines.emotion_analyzer import moods_for_emotion, normalize_emotion, normalize_mood
 
@@ -79,7 +80,7 @@ def plan_music(
         w0, w1 = window
         wlen = w1 - w0
         if not scene.music_needed:
-            notes.append(f"Scene {scene.index + 1}: music skipped - the analysis says silence is more effective here.")
+            notes.append(f"Cảnh {scene.index + 1}: bỏ nhạc — phân tích cho thấy im lặng hiệu quả hơn ở cảnh này.")
             continue
 
         hint = hint_for_scene(analysis, scene)
@@ -110,7 +111,7 @@ def plan_music(
                 hits = filtered
         if not hits:
             if not missing_note_added:
-                notes.append("No music assets in the library - import your own licensed music to enable scoring.")
+                notes.append("Thư viện chưa có nhạc — hãy nhập nhạc bản quyền hợp lệ của bạn để bật nhạc nền.")
                 missing_note_added = True
             continue
 
@@ -147,9 +148,9 @@ def plan_music(
             loop_crossfade=round(loop_xfade, 2),
             intensity=round(scene_intensity, 2),
             reason=(
-                f"Music for scene {scene.index + 1} ({normalize_emotion(scene.emotion)}): "
-                f"mood '{moods[0] if moods else 'any'}', energy target {target_energy:.2f} → "
-                f"'{asset.name}'" + (" looped to cover the scene." if need_loop else ".")
+                f"Nhạc cho cảnh {scene.index + 1} ({emotion_vi(normalize_emotion(scene.emotion))}): "
+                f"tâm trạng '{mood_vi(moods[0]) if moods else 'tùy chọn'}', năng lượng mục tiêu {target_energy:.2f} → "
+                f"'{asset.name}'" + (" (lặp để phủ hết cảnh)." if need_loop else ".")
             ),
             role="music",
             source_kind=SOURCE_KIND_ASSET,
