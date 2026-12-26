@@ -183,5 +183,33 @@ class MixerTests(unittest.TestCase):
         self.assertLessEqual(result.loudness["true_peak_db"], -3.0 + 0.05)
 
 
+    def test_processed_dialogue_cache_invalidates_when_video_content_changes(self):
+        """Regression: replacing the video file (same path & duration) must not reuse a stale voice cache."""
+        import copy
+
+        voice_path = self.tmpdir / "voice_cache_video.wav"
+        tone = helpers.tone(180, 4.0, 0.3)
+        io.write_wav(voice_path, np.stack([tone, tone], axis=1), SR, 24)
+        project = copy.deepcopy(self.project)
+        project.video = VideoInfo(path=str(voice_path), duration=4.0, has_audio=True, fps=24, width=320, height=180)
+        tracks = default_tracks()
+        tracks[0].muted = True
+        project.design = SoundDesign(
+            tracks=tracks, voice=VoiceSettings(enabled=True, normalize_lufs=-16.0),
+            master=MasteringSettings(target_lufs=-14.0, true_peak_db=-1.0, sample_rate=SR, bit_depth=24),
+        )
+        project.design.clips = [AudioClip(
+            track="A2", source_kind=SOURCE_KIND_VIDEO_AUDIO_PROCESSED, source_path=str(voice_path),
+            name="Enhanced dialogue", start=0.0, duration=4.0, role="dialogue_processed",
+        )]
+        first = mixer.render_project(project, self.cfg)
+        self.assertGreater(dsp.rms_db(first.stems["A2"]), -60.0)
+        # Overwrite the "video" with silence at the same path and duration
+        io.write_wav(voice_path, np.zeros((SR * 4, 2), dtype=np.float32), SR, 24)
+        second = mixer.render_project(project, self.cfg)
+        self.assertFalse((second.processed_dialogue_report or {}).get("cached", False))
+        second_stem = second.stems.get("A2")
+        self.assertTrue(second_stem is None or dsp.rms_db(second_stem) < -80.0)  # silent input -> silent/absent stem
+
 if __name__ == "__main__":
     unittest.main()

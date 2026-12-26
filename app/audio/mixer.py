@@ -39,7 +39,7 @@ from app.core.models import (
     find_track,
     to_dict,
 )
-from app.core.util import run_with_progress, sha256_text
+from app.core.util import file_fingerprint, run_with_progress, sha256_text
 
 PROCESSED_DIALOGUE_SOURCE = SOURCE_KIND_VIDEO_AUDIO_PROCESSED
 DUCKED_ROLES = ("music", "ambient", "cinematic", "sfx")
@@ -130,7 +130,14 @@ class AudioRenderer:
         cache_file: Optional[Path] = None
         cache_dir = getattr(self.config, "cache_dir", None) if self.config else None
         if cache_dir:
-            key = sha256_text("voice-chain-v1", video.path, video.duration, to_dict(self.design.voice))[:32]
+            # Key the cache by the *content* fingerprint of the video file, not just its
+            # path: replacing/editing a file at the same path with the same duration must
+            # never reuse a stale processed-dialogue cache entry.
+            try:
+                fingerprint = file_fingerprint(video.path)
+            except OSError:
+                fingerprint = f"{video.path}:{video.duration}"
+            key = sha256_text("voice-chain-v2", fingerprint, video.duration, to_dict(self.design.voice))[:32]
             cache_file = Path(cache_dir) / "voice" / f"processed_{key}.npy"
             if cache_file.is_file():
                 try:
