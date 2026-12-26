@@ -1,0 +1,120 @@
+# Changelog
+
+All notable changes to **AI Audio Director** are documented in this file.
+The project follows [Semantic Versioning](https://semver.org/) and
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
+
+## [0.1.0] - 2026-12-26
+
+First public milestone: a working headless sound-design engine + CLI, a
+Premiere-ready exporter, a PySide6 desktop interface (implemented, runtime
+verification pending on a real Qt display) and the project documentation.
+
+### Added
+
+- **Shared project data model** (`app/core/models.py`) serialised to a single
+  human-readable `*.aadproj` JSON file: video info, scene/transcript analysis,
+  6-track sound design (A1 dialogue, A2 voice processing, A3 music, A4 SFX,
+  A5 ambience, A6 cinematic layers), ducking, mastering and voice settings.
+- **Video understanding** (`app/video`, `app/engines/video_analyzer.py`):
+  ffprobe metadata, OpenCV scene-cut detection + motion curve, frame sampling
+  (3 frames/scene), thumbnails, audio speech-activity profile, optional AI
+  vision analysis, optional LLM emotional-arc pass, emotion heuristics and a
+  content-addressed analysis cache.
+- **Speech & transcript analysis** (`app/engines/transcript_analyzer.py`):
+  optional OpenAI-compatible Whisper API or local `faster-whisper`,
+  sentence splitting, emphasis / key-statement scoring, pause-aware timing.
+- **AI Music Director** (`app/engines/music_director.py`): mood/energy scene
+  matching against the user's own library, crossfaded placement, crossfaded
+  looping, dialogue ducking, silence-aware skipping, LLM music hints.
+- **AI Sound Effect Designer** (`app/engines/sfx_selector.py`): transition
+  whooshes, AI vision `sfx_moments`, LLM `sfx_hints`, motion peaks, comedic
+  accents, cinematic risers + impacts on key moments, density budget
+  (`max_sfx_per_minute`), de-duplication and per-clip rationale.
+- **AI Ambient Sound Designer** (`app/engines/ambient_designer.py`):
+  environment → ambience keyword mapping (forest, city, office, restaurant,
+  beach, factory, rain, night, wind, indoor/outdoor), crossfaded looping beds.
+- **Voice enhancement chain** (`app/audio/voice_enhancer.py`): clipping
+  detection, high-pass, automatic 50/60 Hz hum notch (fundamental + harmonics),
+  spectral noise reduction, de-esser, corrective EQ, compressor, dialogue-bus
+  loudness normalisation and safety limiter, with before/after report.
+- **Audio engine** (`app/audio`): pure-NumPy DSP (frequency-domain filters,
+  STFT/ISTFT, look-ahead limiter, fades, equal-power loop fill, gain
+  automation, ducking curve), ITU-R BS.1770-4 loudness + EBU Tech 3342 LRA +
+  4× oversampled true-peak, phase-vocoder pitch shift, FFmpeg-based decoding,
+  16/24/32-bit PCM WAV writer/reader.
+- **Multitrack mixer & mastering** (`app/audio/mixer.py`): per-track stem
+  rendering, dialogue-first ducking of music / ambience / SFX / cinematic
+  layers, solo/mute, loudness-target normalisation with true-peak limiter
+  iterations, pre-master + final loudness reports, cached processed dialogue.
+- **Audio library** (`app/audio/library.py`): SQLite database with automatic
+  metadata (duration, BPM estimate, energy, loudness, category, mood, tags),
+  licence/attribution fields, folder indexing and lexical-semantic search
+  with synonym expansion.
+- **Quality control** (`app/engines/quality_control.py`): missing media,
+  invalid timestamps, overlaps without crossfade, abrupt transitions,
+  short/unnatural loops, clipping, true-peak excess, loudness off target,
+  dialogue masking, A/V sync and silent mix checks.
+- **Premiere-ready export** (`app/exporters/premiere.py`, `report.py`):
+  mastered final mix, per-track stems, combined dialogue stem, copied source
+  assets, FCP7 XML (xmeml v4) timeline, automation CSVs, ducking settings,
+  Markdown/JSON/CSV reports, `export_manifest.json`, optional zip, never
+  overwriting an existing package.
+- **Headless CLI** (`app/cli.py`): `doctor`, `analyze`, `design`, `approve`,
+  `render`, `qc`, `export`, `pipeline`, `library-index`, `library-list`,
+  `library-search`, `library-set`, `presets`.
+- **PySide6 desktop interface** (`app/ui`, `app/main.py`): dark studio theme,
+  left project/library panel, centre video preview + scenes / recommendations
+  / report tabs, bottom multitrack timeline (drag, trim, fade curves, mute /
+  solo, zoom, context menu) with waveform strip, right clip-properties and
+  sound-design/mastering/voice panel, Settings / Export / Import dialogs,
+  background task workers, undo/redo, preview rendering with QC.
+- **Demo generators** (`scripts/generate_demo_assets.py`,
+  `scripts/generate_demo_video.py`): CC0 procedural sound library (14 music
+  loops, 25 SFX, 10 ambience loops) and a synthetic 3-scene demo video.
+- **Automated tests**: 88 tests across 8 files (unit, integration, CLI
+  subprocess end-to-end).
+- **Documentation & repository files**: README, LICENSE (MIT), CHANGELOG,
+  CONTRIBUTING, `docs/` (architecture, usage, AI providers, Premiere export,
+  troubleshooting, roadmap), `.env.example`, `requirements*.txt`,
+  `pyproject.toml`, GitHub Actions CI workflow, architecture diagram.
+
+### Fixed
+
+- Processed-dialogue cache is now keyed by the video **content fingerprint**
+  instead of path + duration, so replacing or re-encoding a video at the same
+  path can no longer reuse stale enhanced audio.
+- Director-mode workflow: added the CLI `approve` command (`--all`,
+  `--approve IDS`, `--reject IDS`), clip ids in `design` output, a warning on
+  `export` when proposed clips would be skipped, and `pipeline --mode
+  director` now stops before exporting unapproved recommendations unless
+  `--approve-all` is passed.
+
+### Verified
+
+- All 88 automated tests pass (`python -m unittest discover -s tests`).
+- End-to-end CLI runs with a freshly generated demo library and synthetic
+  video: `pipeline` (youtube_education + zip, cinematic), `render`, `qc`,
+  `design --mode director`, `approve --all`, `export`; all 7 design presets
+  produce QC `PASS` renders that hit their loudness targets and true-peak
+  ceilings.
+
+### Known limitations
+
+- The PySide6 desktop UI has **not yet been run** on a real Qt display in the
+  development sandbox (PySide6 was unavailable offline); it is syntax-checked
+  and its backend calls are tested, but runtime verification on Windows/macOS
+  is still pending.
+- Live AI provider calls (vision / LLM / STT) are covered by unit tests with a
+  mocked HTTP layer only; real endpoints were not called in CI.
+- The exported FCP7 XML is structurally validated but has not been imported
+  into Adobe Premiere Pro in an automated test; automation is baked into the
+  stems (see `docs/PREMIERE_EXPORT.md`).
+- Echo/reverb reduction and speaker diarization are not implemented; library
+  search is lexical-semantic (synonyms) rather than embedding-based.
+- Heuristic scene/emotion analysis is colour/motion/speech-activity based and
+  is intentionally labelled `heuristic`; connect an AI provider for reliable
+  people/object/action understanding.
+- Long-video memory footprint is not optimised (stems are held in RAM).
+
+[0.1.0]: https://github.com/your-username/AI-AUDIO-DIRECTOR/releases/tag/v0.1.0

@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1180 720" width="1180" height="720" font-family="Segoe UI, Helvetica Neue, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#8b98a5"/>
+    </marker>
+    <style>
+      .box { fill: #131a22; stroke: #2a3644; stroke-width: 1.5; rx: 10; }
+      .title { fill: #e6edf3; font-size: 15px; font-weight: 700; }
+      .sub { fill: #8b98a5; font-size: 12px; }
+      .mono { fill: #3dd6c6; font-size: 11px; font-family: Consolas, monospace; }
+      .amber { fill: #f5a623; font-size: 12px; font-weight: 700; }
+      .edge { stroke: #8b98a5; stroke-width: 1.6; fill: none; marker-end: url(#arrow); }
+      .lane { fill: #0f151c; stroke: #1f2a36; stroke-width: 1; rx: 14; }
+      .laneTitle { fill: #8b98a5; font-size: 11px; font-weight: 700; letter-spacing: 1px; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1180" height="720" fill="#0d1117"/>
+  <text x="24" y="34" class="title" style="font-size:20px">AI Audio Director — architecture</text>
+  <text x="24" y="54" class="sub">Desktop UI (PySide6) and CLI share one ProjectManager and the same JSON project model (*.aadproj)</text>
+
+  <!-- lanes -->
+  <rect x="20" y="74" width="1140" height="86" class="lane"/>
+  <text x="34" y="94" class="laneTitle">ENTRY POINTS</text>
+  <rect x="34" y="100" width="250" height="48" class="box"/>
+  <text x="48" y="121" class="title" style="font-size:13px">Desktop UI — app/ui (PySide6)</text>
+  <text x="48" y="138" class="sub">panels · timeline · dialogs · workers · undo</text>
+  <rect x="300" y="100" width="250" height="48" class="box"/>
+  <text x="314" y="121" class="title" style="font-size:13px">CLI — app/cli.py</text>
+  <text x="314" y="138" class="sub">doctor · analyze · design · approve · render · qc · export · pipeline</text>
+  <rect x="566" y="100" width="270" height="48" class="box"/>
+  <text x="580" y="121" class="title" style="font-size:13px">ProjectManager — app/core</text>
+  <text x="580" y="138" class="sub">lifecycle · design ops · render · QC · export · previews</text>
+  <rect x="852" y="100" width="294" height="48" class="box"/>
+  <text x="866" y="121" class="title" style="font-size:13px">Project model + config + cache + presets</text>
+  <text x="866" y="138" class="sub">models.py · config.py · cache.py · presets.py · undo.py</text>
+
+  <!-- analysis lane -->
+  <rect x="20" y="176" width="1140" height="150" class="lane"/>
+  <text x="34" y="196" class="laneTitle">1 · VIDEO UNDERSTANDING (engines/video_analyzer.py)</text>
+  <rect x="34" y="206" width="150" height="104" class="box"/>
+  <text x="48" y="228" class="title" style="font-size:13px">Video probe</text>
+  <text x="48" y="246" class="sub">ffprobe metadata</text>
+  <text x="48" y="262" class="sub">fps · duration · audio</text>
+  <text x="48" y="284" class="mono">video/probe.py</text>
+  <rect x="200" y="206" width="170" height="104" class="box"/>
+  <text x="214" y="228" class="title" style="font-size:13px">Scene detection</text>
+  <text x="214" y="246" class="sub">OpenCV hist + pixel diff</text>
+  <text x="214" y="262" class="sub">motion curve · frames</text>
+  <text x="214" y="284" class="mono">video/scene_detector.py</text>
+  <rect x="386" y="206" width="180" height="104" class="box"/>
+  <text x="400" y="228" class="title" style="font-size:13px">Vision AI (optional)</text>
+  <text x="400" y="246" class="sub">OpenAI-compatible model</text>
+  <text x="400" y="262" class="sub">3 frames / scene → JSON</text>
+  <text x="400" y="284" class="mono">ai/client.py · prompts.py</text>
+  <rect x="582" y="206" width="170" height="104" class="box"/>
+  <text x="596" y="228" class="title" style="font-size:13px">Heuristics (offline)</text>
+  <text x="596" y="246" class="sub">colour / motion / speech</text>
+  <text x="596" y="262" class="sub">environment · emotion</text>
+  <text x="596" y="284" class="mono">video/features.py</text>
+  <rect x="768" y="206" width="170" height="104" class="box"/>
+  <text x="782" y="228" class="title" style="font-size:13px">Speech-to-text</text>
+  <text x="782" y="246" class="sub">Whisper API or local</text>
+  <text x="782" y="262" class="sub">faster-whisper (optional)</text>
+  <text x="782" y="284" class="mono">engines/transcript_analyzer.py</text>
+  <rect x="954" y="206" width="192" height="104" class="box"/>
+  <text x="968" y="228" class="title" style="font-size:13px">LLM arc pass (optional)</text>
+  <text x="968" y="246" class="sub">emotion · mood · key moments</text>
+  <text x="968" y="262" class="sub">music / SFX hints</text>
+  <text x="968" y="284" class="mono">engines/emotion_analyzer.py</text>
+
+  <!-- design lane -->
+  <rect x="20" y="342" width="1140" height="150" class="lane"/>
+  <text x="34" y="362" class="laneTitle">2 · SOUND DESIGN (engines/sound_designer.py) — driven by presets + user audio library</text>
+  <rect x="34" y="372" width="262" height="104" class="box"/>
+  <text x="48" y="394" class="title" style="font-size:13px">Music Director → A3</text>
+  <text x="48" y="412" class="sub">mood/energy matching · crossfade</text>
+  <text x="48" y="428" class="sub">looping · silence-aware</text>
+  <text x="48" y="450" class="mono">engines/music_director.py</text>
+  <rect x="312" y="372" width="262" height="104" class="box"/>
+  <text x="326" y="394" class="title" style="font-size:13px">SFX Designer → A4 / A6</text>
+  <text x="326" y="412" class="sub">transitions · AI moments · impacts</text>
+  <text x="326" y="428" class="sub">risers on key moments · budget</text>
+  <text x="326" y="450" class="mono">engines/sfx_selector.py</text>
+  <rect x="590" y="372" width="262" height="104" class="box"/>
+  <text x="604" y="394" class="title" style="font-size:13px">Ambient Designer → A5</text>
+  <text x="604" y="412" class="sub">environment → ambience loops</text>
+  <text x="604" y="428" class="sub">equal-power crossfades</text>
+  <text x="604" y="450" class="mono">engines/ambient_designer.py</text>
+  <rect x="868" y="372" width="278" height="104" class="box"/>
+  <text x="882" y="394" class="title" style="font-size:13px">Audio Library (SQLite)</text>
+  <text x="882" y="412" class="sub">index: BPM · energy · loudness · mood</text>
+  <text x="882" y="428" class="sub">category · tags · licence · search</text>
+  <text x="882" y="450" class="mono">audio/library.py · audio/taxonomy.py</text>
+
+  <!-- mix lane -->
+  <rect x="20" y="508" width="1140" height="120" class="lane"/>
+  <text x="34" y="528" class="laneTitle">3 · MIXING, MASTERING, QC, EXPORT</text>
+  <rect x="34" y="538" width="290" height="80" class="box"/>
+  <text x="48" y="559" class="title" style="font-size:13px">Voice enhancement → A2</text>
+  <text x="48" y="576" class="sub">denoise · hum notch · EQ · comp · de-ess</text>
+  <text x="48" y="594" class="mono">audio/voice_enhancer.py</text>
+  <rect x="340" y="538" width="290" height="80" class="box"/>
+  <text x="354" y="559" class="title" style="font-size:13px">Mixer + mastering</text>
+  <text x="354" y="576" class="sub">ducking · automation · BS.1770 LUFS · limiter</text>
+  <text x="354" y="594" class="mono">audio/mixer.py · audio/loudness.py</text>
+  <rect x="646" y="538" width="220" height="80" class="box"/>
+  <text x="660" y="559" class="title" style="font-size:13px">Quality control</text>
+  <text x="660" y="576" class="sub">11 structural + render checks</text>
+  <text x="660" y="594" class="mono">engines/quality_control.py</text>
+  <rect x="882" y="538" width="264" height="80" class="box"/>
+  <text x="896" y="559" class="title" style="font-size:13px">Premiere package + reports</text>
+  <text x="896" y="576" class="sub">final mix · stems · assets · FCP7 XML · CSV</text>
+  <text x="896" y="594" class="mono">exporters/premiere.py · report.py</text>
+
+  <!-- flow arrows -->
+  <path d="M 170 150 L 170 204" class="edge"/>
+  <path d="M 285 258 L 384 258" class="edge"/>
+  <path d="M 566 258 L 580 258" class="edge"/>
+  <path d="M 752 258 L 766 258" class="edge"/>
+  <path d="M 938 258 L 952 258" class="edge"/>
+  <path d="M 800 312 L 800 370" class="edge"/>
+  <path d="M 950 478 L 800 536" class="edge"/>
+  <path d="M 1020 478 L 1010 536" class="edge"/>
+  <path d="M 324 576 L 338 576" class="edge"/>
+  <path d="M 630 576 L 644 576" class="edge"/>
+  <path d="M 866 576 L 880 576" class="edge"/>
+
+  <text x="24" y="660" class="sub">Data flows left → right and top → bottom. Analysis results and design live in one JSON project file; heavy analysis / AI calls are cached under ~/.ai_audio_director/cache.</text>
+  <text x="24" y="680" class="sub">Timeline tracks: A1 dialogue · A2 voice processing · A3 music · A4 sound effects · A5 ambience · A6 cinematic layers. Video timing is frame-accurate; audio processing is sample-accurate (48 kHz).</text>
+  <text x="24" y="700" class="amber">Status: engine, CLI, export and tests verified headless (Linux) · PySide6 UI implemented, runtime verification on Windows/macOS pending</text>
+</svg>
