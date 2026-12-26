@@ -13,6 +13,7 @@ __pycache__/
 *.py[cod]
 *.pyd
 .venv/
+.venv-build/
 venv/
 env/
 .eggs/
@@ -47,6 +48,7 @@ demo_library/
 demo.mp4
 demo_media/
 exports/
+exports_*/
 outputs/
 *.zip
 

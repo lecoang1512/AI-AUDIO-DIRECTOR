@@ -1,0 +1,5 @@
+# Build dependencies for packaging the desktop app with PyInstaller.
+# Usage: pip install -r requirements.txt -r requirements-build.txt
+#        pyinstaller --noconfirm --clean packaging/AI-Audio-Director.spec
+# (or use scripts/build_macos.sh / scripts/build_windows.ps1 / GitHub Actions "Release").
+pyinstaller>=6.11,<7

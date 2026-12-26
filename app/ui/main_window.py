@@ -9,10 +9,11 @@ Chỉnh sửa: chọn clip trong bảng/timeline → sửa thông số ở panel
 from __future__ import annotations
 
 import logging
+import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
@@ -29,6 +30,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.audio.library import LibraryError
+from app.core import updater
 from app.core.config import AppConfig
 from app.core.labels_vi import emotion_vi, env_vi
 from app.core.models import find_clip
@@ -87,6 +89,8 @@ class MainWindow(QMainWindow):
         self._update_provider_label()
         self._refresh_all()
         self._load_library_views()
+        # Kiểm tra cập nhật trên GitHub sau khi cửa sổ hiện ra (không chặn khởi động)
+        QTimer.singleShot(2500, self._startup_update_check)
 
     # ------------------------------------------------------------ UI building
     def _make_action(self, text: str, slot: Callable, shortcut: Optional[str] = None, tip: str = "") -> QAction:
@@ -110,6 +114,10 @@ class MainWindow(QMainWindow):
         self.act_render_preview = self._make_action("Render Preview", self._on_render_preview, "F7", "Render the mix, run QC and preview it with the video")
         self.act_export = self._make_action("Export Package…", self._on_export, "Ctrl+E", "Export the Premiere-ready package")
         self.act_settings = self._make_action("Settings…", self._on_settings, "Ctrl+,", "AI providers, models and paths")
+        self.act_check_update = self._make_action(
+            "Check for Updates…", lambda: self._on_check_updates(interactive=True), None,
+            "Kiểm tra bản mới trên GitHub Releases và tự cập nhật (bản chạy từ mã nguồn)",
+        )
         self.act_about = self._make_action("About", self._on_about)
         self.act_quit = self._make_action("Quit", self.close, "Ctrl+Q")
 
@@ -130,6 +138,8 @@ class MainWindow(QMainWindow):
         sound_menu.addAction(self.act_generate)
         sound_menu.addAction(self.act_render_preview)
         help_menu = bar.addMenu("&Help")
+        help_menu.addAction(self.act_check_update)
+        help_menu.addSeparator()
         help_menu.addAction(self.act_about)
 
     def _build_toolbar(self) -> None:
@@ -877,6 +887,151 @@ class MainWindow(QMainWindow):
         self._set_status(f"Thư viện đã cập nhật: thêm {added} file, bỏ qua {skipped} file đã có, {len(errors)} lỗi.")
         if errors:
             QMessageBox.warning(self, "Library import", "Một số file không đọc được:\n\n" + "\n".join(errors[:10]))
+
+    # ------------------------------------------------------------------ update
+    def _startup_update_check(self) -> None:
+        """Silent check when the app starts (skipped offline / not configured / packaged builds)."""
+        if not self.config.auto_check_updates:
+            return
+        if not updater.is_repo_configured(self.config.update_repo):
+            return
+        if updater.is_frozen():
+            return
+        if self._worker is not None:
+            return
+        self._on_check_updates(interactive=False)
+
+    def _on_check_updates(self, interactive: bool = True) -> None:
+        repo = self.config.update_repo
+        if not updater.is_repo_configured(repo):
+            if interactive:
+                QMessageBox.information(
+                    self,
+                    "Kiểm tra cập nhật",
+                    "Chưa cấu hình GitHub repo.\n\nVào Settings (Ctrl+,) → tab 'Paths & Data' → mục "
+                    "'Cập nhật từ GitHub' và nhập dạng owner/AI-AUDIO-DIRECTOR "
+                    "(ví dụ: ten-tai-khoan/AI-AUDIO-DIRECTOR).",
+                )
+            return
+        if self._worker is not None:
+            if interactive:
+                self._set_status("Đang có tác vụ khác chạy — thử lại sau khi xong.")
+            return
+
+        def task(_cb):
+            try:
+                return ("ok", updater.check_for_update(repo, __version__))
+            except updater.UpdateError as exc:
+                return ("error", str(exc))
+
+        self._run_task(
+            "Đang kiểm tra cập nhật từ GitHub…",
+            task,
+            lambda result: self._on_update_result(result, interactive),
+        )
+
+    def _on_update_result(self, result, interactive: bool) -> None:
+        status, payload = result if isinstance(result, tuple) and len(result) == 2 else ("error", "Lỗi không xác định")
+        if status == "error":
+            if interactive:
+                QMessageBox.warning(self, "Kiểm tra cập nhật", str(payload))
+            else:
+                self._set_status("Không kiểm tra được cập nhật (ngoại tuyến?).")
+            return
+        self._on_update_checked(payload, interactive)
+
+    def _on_update_checked(self, release, interactive: bool) -> None:
+        if release is None:
+            if interactive:
+                QMessageBox.information(self, "Kiểm tra cập nhật", f"Bạn đang dùng bản mới nhất (v{__version__}).")
+            else:
+                self._set_status(f"Đã kiểm tra cập nhật: đang dùng bản mới nhất (v{__version__}).")
+            return
+        notes = (release.notes or "").strip()
+        if len(notes) > 1200:
+            notes = notes[:1200] + "…"
+        if updater.is_frozen():
+            box = QMessageBox(self)
+            box.setWindowTitle("Có bản cập nhật mới")
+            box.setIcon(QMessageBox.Icon.Information)
+            box.setText(f"Có bản mới v{release.version} trên GitHub (bạn đang dùng v{__version__}).")
+            info = (
+                "Bản cài đặt (app đóng gói) không tự cập nhật được — bấm nút bên dưới để mở trang tải bản mới "
+                "trên GitHub rồi tải đúng bản cho máy của bạn."
+            )
+            if notes:
+                info += "\n\n" + notes
+            box.setInformativeText(info)
+            open_btn = box.addButton("Mở trang tải bản mới", QMessageBox.ButtonRole.AcceptRole)
+            box.addButton(QMessageBox.StandardButton.Close)
+            box.exec()
+            if box.clickedButton() is open_btn:
+                QDesktopServices.openUrl(QUrl(release.html_url))
+            return
+        box = QMessageBox(self)
+        box.setWindowTitle("Có bản cập nhật mới")
+        box.setIcon(QMessageBox.Icon.Question)
+        box.setText(f"Có bản mới v{release.version} trên GitHub (bạn đang dùng v{__version__}). Cập nhật ngay bây giờ?")
+        info = (
+            "App sẽ tải gói nguồn, ghi đè mã nguồn trong thư mục ứng dụng rồi khởi động lại. "
+            "Dữ liệu của bạn (~/.ai_audio_director), .venv và .env giữ nguyên."
+        )
+        if notes:
+            info += "\n\n" + notes
+        box.setInformativeText(info)
+        yes_btn = box.addButton("Cập nhật ngay", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Để sau", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is not yes_btn:
+            self._set_status(f"Đã bỏ qua bản mới v{release.version} — có thể cập nhật sau ở Help → Check for Updates.")
+            return
+        app_root = updater.app_root_dir()
+        self._run_task(
+            f"Đang tải và cài bản cập nhật v{release.version}…",
+            lambda cb: updater.download_and_apply_update(release, app_root),
+            self._on_update_applied,
+        )
+
+    def _on_update_applied(self, result: dict) -> None:
+        version = str(result.get("version", ""))
+        deps_ok = bool(result.get("dependencies_ok", True))
+        box = QMessageBox(self)
+        box.setWindowTitle("Cập nhật xong")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(f"Đã cập nhật lên v{version}. Ứng dụng cần khởi động lại để dùng bản mới.")
+        if not deps_ok:
+            box.setInformativeText(
+                "Lưu ý: chưa cài được thư viện mới (có thể do mất mạng). Nếu app báo thiếu thư viện, "
+                "hãy chạy trong Terminal:\n    pip install -r requirements.txt"
+            )
+        restart_btn = box.addButton("Khởi động lại ngay", QMessageBox.ButtonRole.AcceptRole)
+        box.addButton("Để sau", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is restart_btn:
+            self._restart_app()
+        else:
+            self._set_status(f"Đã cập nhật lên v{version} — đóng và mở lại app để dùng bản mới.")
+
+    def _restart_app(self) -> None:
+        if self.manager.dirty and not self._confirm_discard():
+            return
+        app_root = str(updater.app_root_dir())
+        try:
+            if updater.is_frozen():
+                result = QProcess.startDetached(sys.executable, [])
+            else:
+                result = QProcess.startDetached(sys.executable, ["-m", "app.main"], app_root)
+            # PySide6 returns (bool, pid) for the static overload; plain bool for others
+            started = bool(result[0]) if isinstance(result, tuple) else bool(result)
+        except Exception:  # noqa: BLE001 - defensive: never crash on restart
+            started = False
+        if not started:
+            QMessageBox.information(
+                self, APP_NAME,
+                "Không tự khởi động lại được. Anh hãy đóng app rồi chạy lại bằng lệnh quen thuộc (python -m app.main).",
+            )
+            return
+        self.close()
 
     # ------------------------------------------------------- settings / about
     def _on_settings(self) -> None:

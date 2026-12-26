@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QDialog,
     QDialogButtonBox,
@@ -108,6 +109,26 @@ class SettingsDialog(QDialog):
             read_only.setText(value)
             read_only.setReadOnly(True)
             paths_form.addRow(label, read_only)
+
+        update_group = QGroupBox("Cập nhật từ GitHub (tự cập nhật trong app)", paths_tab)
+        update_form = QFormLayout(update_group)
+        self.update_repo_edit = QLineEdit(update_group)
+        self.update_repo_edit.setPlaceholderText("owner/AI-AUDIO-DIRECTOR  (vd: ten-tai-khoan/AI-AUDIO-DIRECTOR)")
+        self.update_repo_edit.setToolTip("Repo GitHub chứa các bản Release (dạng owner/tên-repo). Dán cả link GitHub cũng được.")
+        self.auto_update_check = QCheckBox("Tự kiểm tra cập nhật khi mở app", update_group)
+        self.auto_update_check.setChecked(True)
+        update_note = QLabel(
+            "Khi GitHub Releases có bản mới hơn, app sẽ hỏi và tự tải gói nguồn (AI-AUDIO-DIRECTOR-v…-source.zip) "
+            "về ghi đè mã nguồn rồi khởi động lại. Dữ liệu của bạn (~/.ai_audio_director), .venv và .env không bị đụng tới. "
+            "Bản cài đặt (app đóng gói) chỉ mở trang tải bản mới.",
+            update_group,
+        )
+        update_note.setObjectName("Muted")
+        update_note.setWordWrap(True)
+        update_form.addRow("GitHub repo", self.update_repo_edit)
+        update_form.addRow("", self.auto_update_check)
+        update_form.addRow(update_note)
+        paths_form.addRow(update_group)
         tabs.addTab(paths_tab, "Paths & Data")
 
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel, self)
@@ -132,6 +153,8 @@ class SettingsDialog(QDialog):
         self.whisper_compute.setCurrentIndex(index if index >= 0 else 0)
         self.ffmpeg_edit.setText(self.config.ffmpeg)
         self.ffprobe_edit.setText(self.config.ffprobe)
+        self.update_repo_edit.setText(self.config.update_repo)
+        self.auto_update_check.setChecked(bool(self.config.auto_check_updates))
         for key in self._provider_widgets:
             self._refresh_status(key)
 
@@ -162,3 +185,5 @@ class SettingsDialog(QDialog):
         self.config.whisper_compute_type = self.whisper_compute.currentText()
         self.config.ffmpeg = self.ffmpeg_edit.text().strip() or "ffmpeg"
         self.config.ffprobe = self.ffprobe_edit.text().strip() or "ffprobe"
+        self.config.update_repo = self.update_repo_edit.text().strip()
+        self.config.auto_check_updates = bool(self.auto_update_check.isChecked())

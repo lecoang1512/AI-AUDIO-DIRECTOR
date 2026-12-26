@@ -4,6 +4,41 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.0] - 2026-12-27
+
+### Added — GitHub packaging, release workflow and in-app updates
+
+- **In-app updater** (`app/core/updater.py`, Qt-free): compares `app/version.py`
+  with the latest GitHub Release of the configured repo (`owner/AI-AUDIO-DIRECTOR`).
+  For a source installation it downloads the release asset
+  `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip`, rejects path traversal, skips `.git`,
+  `.venv` and `.env` / `.env.*` (except `.env.example`), copies the rest over the
+  project folder, runs `pip install -r requirements.txt` (best effort) and the app
+  restarts. Packaged builds open the release page instead.
+- **UI**: *Help → Check for Updates…*; optional silent check ~2.5 s after start-up
+  (`auto_check_updates`); Settings → *Paths & Data* → **Cập nhật từ GitHub**
+  (`update_repo`, `auto_check_updates`); env overrides `AAD_UPDATE_REPO`,
+  `AAD_AUTO_CHECK_UPDATES`; local config persists both fields.
+- **PyInstaller packaging**: `packaging/launcher.py`,
+  `packaging/AI-Audio-Director.spec` (one-folder; `.app` bundle on macOS; assets
+  bundled; FFmpeg stays external), `requirements-build.txt`,
+  `scripts/build_macos.sh`, `scripts/build_windows.ps1`.
+- **GitHub Actions `Release` workflow** (`.github/workflows/release.yml`): pushing
+  a `v*` tag runs the tests, builds the Windows zip and macOS `.app` zip, creates
+  `AI-AUDIO-DIRECTOR-<tag>-source.zip` and publishes a GitHub Release with all
+  three assets.
+- **Docs**: `docs/BUILD.md` (GitHub setup, local builds, release flow, in-app
+  updates, build troubleshooting), README sections, `.env.example` update entries.
+
+### Tests
+
+- 104 tests (new `tests/test_updater.py`: version compare, repo normalisation,
+  release/asset parsing, zip-slip-safe apply, `.env`/`.venv` protection, download
+  and apply flow, update config from env/local file).
+- The PyInstaller builds and the GitHub Release workflow are **not run in the
+  development sandbox**; they are executed for the first time on GitHub Actions /
+  the user's machines.
+
 ## [0.3.0] - 2026-12-27
 
 ### Fixed — first real GUI run on macOS (4K H.264 video)

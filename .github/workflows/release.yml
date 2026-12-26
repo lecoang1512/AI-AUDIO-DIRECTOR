@@ -1,0 +1,97 @@
+name: Release
+
+# Push a tag like v0.4.0 → tests → builds Windows + macOS apps + source zip →
+# publishes a GitHub Release with three assets:
+#   AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip   (used by the in-app "Check for Updates")
+#   AI-Audio-Director-Windows.zip           (one-folder build, unzip and run the .exe)
+#   AI-Audio-Director-macOS.zip             (AI Audio Director.app)
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg + test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Automated tests
+        run: python -m unittest discover -s tests
+
+  build-windows:
+    name: Build Windows app
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build with PyInstaller
+        shell: pwsh
+        run: ./scripts/build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Audio-Director-Windows
+          path: dist/AI-Audio-Director-Windows.zip
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS app
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build .app with PyInstaller
+        run: |
+          chmod +x scripts/build_macos.sh
+          PYTHON_BIN=python3 bash scripts/build_macos.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AI-Audio-Director-macOS
+          path: dist/AI-Audio-Director-macOS.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-windows, build-macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build source archive (for the in-app updater)
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          git archive --format=zip --prefix=AI-AUDIO-DIRECTOR/ -o "AI-AUDIO-DIRECTOR-${TAG}-source.zip" HEAD
+          ls -la *.zip
+      - uses: actions/download-artifact@v4
+        with:
+          name: AI-Audio-Director-Windows
+          path: assets
+      - uses: actions/download-artifact@v4
+        with:
+          name: AI-Audio-Director-macOS
+          path: assets
+      - name: Create release with assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            AI-AUDIO-DIRECTOR-${{ github.ref_name }}-source.zip
+            assets/AI-Audio-Director-Windows.zip
+            assets/AI-Audio-Director-macOS.zip
+          generate_release_notes: true

@@ -62,6 +62,15 @@ def _env_any(name: str, current: str) -> str:
     return current
 
 
+def _env_bool(name: str, default: Any) -> bool:
+    """Boolean from environment (1/true/yes/on) when set, else from *default*."""
+    if name in os.environ:
+        return os.environ[name].strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(default, bool):
+        return default
+    return str(default).strip().lower() in ("1", "true", "yes", "on")
+
+
 @dataclass
 class ProviderSettings:
     provider: str = "none"  # none | openai_compatible | faster_whisper
@@ -105,6 +114,8 @@ class AppConfig:
     whisper_model: str = "small"
     whisper_device: str = "auto"
     whisper_compute_type: str = "int8"
+    update_repo: str = ""              # GitHub repo for in-app updates: "owner/AI-AUDIO-DIRECTOR"
+    auto_check_updates: bool = True    # check GitHub Releases when the app starts
     config_file: Optional[Path] = None
 
     def __post_init__(self) -> None:
@@ -151,6 +162,8 @@ class AppConfig:
         cfg.whisper_compute_type = _env(
             "AAD_WHISPER_COMPUTE_TYPE", str(local.get("whisper_compute_type", "int8"))
         )
+        cfg.update_repo = _env("AAD_UPDATE_REPO", str(local.get("update_repo", "") or "")).strip()
+        cfg.auto_check_updates = _env_bool("AAD_AUTO_CHECK_UPDATES", local.get("auto_check_updates", True))
         if _env("AAD_LIBRARY_DB"):
             cfg.library_db = Path(_env("AAD_LIBRARY_DB")).expanduser()
 
@@ -190,6 +203,8 @@ class AppConfig:
             "whisper_model": self.whisper_model,
             "whisper_device": self.whisper_device,
             "whisper_compute_type": self.whisper_compute_type,
+            "update_repo": self.update_repo,
+            "auto_check_updates": bool(self.auto_check_updates),
             "vision": {
                 "provider": self.vision.provider,
                 "base_url": self.vision.base_url,
