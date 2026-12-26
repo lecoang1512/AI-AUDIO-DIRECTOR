@@ -44,6 +44,13 @@ class WaveformWidget(QWidget):
 
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
+        try:
+            self._paint(painter)
+        finally:
+            # Luôn end() painter để lỗi Python (nếu có) không làm Qt crash.
+            painter.end()
+
+    def _paint(self, painter: QPainter) -> None:
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         w = self.width()
         h = self.height()
@@ -71,4 +78,3 @@ class WaveformWidget(QWidget):
             x = 2 + (max(0.0, min(self._playhead, self._duration)) / self._duration) * (w - 4)
             painter.setPen(QPen(QColor(COLORS["accent"]), 2))
             painter.drawLine(int(x), top, int(x), h)
-        painter.end()

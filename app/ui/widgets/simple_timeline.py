@@ -73,6 +73,14 @@ class SimpleTimeline(QWidget):
     # -------------------------------------------------------------- painting
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
+        try:
+            self._paint(painter)
+        finally:
+            # Luôn kết thúc painter, kể cả khi có lỗi Python bên trong: nếu painter
+            # còn active khi Qt kết thúc paint, Qt sẽ bị crash ở lần vẽ kế tiếp.
+            painter.end()
+
+    def _paint(self, painter: QPainter) -> None:
         w = self.width()
         h = self.height()
         painter.fillRect(0, 0, w, h, QColor(COLORS["bg"]))
@@ -101,41 +109,42 @@ class SimpleTimeline(QWidget):
 
         # clip — cắt gọn trong vùng nội dung (không bao giờ đè lên cột nhãn)
         painter.save()
-        painter.setClipRect(QRect(HEADER_W + 1, 0, max(0, w - HEADER_W - 1), h))
-        if self._design is not None:
-            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-            for clip in self._design.clips:
-                if clip.track not in TRACK_ORDER:
-                    continue
-                row = TRACK_ORDER.index(clip.track)
-                x0 = self.time_to_x(clip.start)
-                x1 = self.time_to_x(clip.end)
-                rect = QRectF(x0, RULER_H + row * ROW_H + 3, max(2.0, x1 - x0), ROW_H - 6)
-                color = QColor(TRACK_COLORS.get(clip.track, "#8899aa"))
-                visible = clip.enabled and clip.status == "approved"
-                color.setAlpha(160 if visible else 60)
-                painter.setBrush(color)
-                selected = clip.id == self._selected
-                painter.setPen(QPen(QColor("#ffffff") if selected else QColor(COLORS["border"]), 1.6 if selected else 1.0))
-                painter.drawRoundedRect(rect, 3, 3)
-        # playhead
-        px = int(self.time_to_x(self._playhead))
-        painter.setPen(QPen(QColor(COLORS["accent"]), 1.5))
-        painter.drawLine(px, 0, px, h)
-        painter.restore()
+        try:
+            painter.setClipRect(QRect(HEADER_W + 1, 0, max(0, w - HEADER_W - 1), h))
+            if self._design is not None:
+                painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                for clip in self._design.clips:
+                    if clip.track not in TRACK_ORDER:
+                        continue
+                    row = TRACK_ORDER.index(clip.track)
+                    x0 = self.time_to_x(clip.start)
+                    x1 = self.time_to_x(clip.end)
+                    rect = QRectF(x0, RULER_H + row * ROW_H + 3, max(2.0, x1 - x0), ROW_H - 6)
+                    color = QColor(TRACK_COLORS.get(clip.track, "#8899aa"))
+                    visible = clip.enabled and clip.status == "approved"
+                    color.setAlpha(160 if visible else 60)
+                    painter.setBrush(color)
+                    selected = clip.id == self._selected
+                    painter.setPen(QPen(QColor("#ffffff") if selected else QColor(COLORS["border"]), 1.6 if selected else 1.0))
+                    painter.drawRoundedRect(rect, 3, 3)
+            # playhead
+            px = int(self.time_to_x(self._playhead))
+            painter.setPen(QPen(QColor(COLORS["accent"]), 1.5))
+            painter.drawLine(px, 0, px, h)
+        finally:
+            painter.restore()
 
         # cột nhãn track vẽ SAU CÙNG để luôn nằm trên và sạch sẽ
         painter.fillRect(0, RULER_H, HEADER_W, h - RULER_H, QColor("#0f161e"))
         for i, track_id in enumerate(TRACK_ORDER):
             y = RULER_H + i * ROW_H
-            painter.setPen(QColor(TRACK_COLORS.get(track_id, COLORS["text"])))
-            painter.fillRect(6, y + 8, 3, ROW_H - 16)
+            accent = QColor(TRACK_COLORS.get(track_id, COLORS["text"]))
+            painter.fillRect(6, y + 8, 3, ROW_H - 16, accent)
             painter.setFont(font(8, bold=True))
             painter.setPen(QColor(COLORS["text"]))
             painter.drawText(14, y + 17, track_vi(track_id))
         painter.setPen(QPen(QColor(COLORS["border"]), 1))
         painter.drawLine(HEADER_W, 0, HEADER_W, h)
-        painter.end()
 
     # ----------------------------------------------------------------- mouse
     def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override

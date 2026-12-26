@@ -4,6 +4,19 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.2.1] - 2026-12-27
+
+### Fixed — macOS startup crash in timeline painting
+
+- Fixed `SimpleTimeline.paintEvent` calling `QPainter.fillRect(x, y, w, h)` without a
+  colour. PySide6 has no 4-argument `fillRect` overload, so the track-colour bar raised
+  `TypeError` on every repaint and left the painter active; Qt then aborted the process
+  (`QBackingStore::endPaint() called with active painter` → `Fatal Python error:
+  Segmentation fault`) as soon as the window was first shown on macOS.
+- Both custom-painted widgets (`SimpleTimeline`, `WaveformWidget`) now always call
+  `QPainter.end()` in a `finally` block and balance `save()/restore()`, so a Python
+  error during painting can no longer crash the application.
+
 ## [0.2.0] - 2026-12-26
 
 ### Changed — simplified desktop UI + Vietnamese scene/report content
