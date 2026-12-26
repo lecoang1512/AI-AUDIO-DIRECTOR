@@ -1,0 +1,238 @@
+"""Tests for the music director, SFX selector, ambient designer, sound designer orchestration and project manager."""
+
+from __future__ import annotations
+
+import copy
+import math
+import tempfile
+import unittest
+from pathlib import Path
+
+import helpers
+from app.audio.library import AudioLibrary
+from app.core.config import AppConfig
+from app.core.models import (
+    SOURCE_KIND_ASSET,
+    SOURCE_KIND_VIDEO_AUDIO,
+    AudioClip,
+    find_clip,
+    find_track,
+)
+from app.core.presets import design_preset_ids
+from app.core.project_manager import ProjectError, ProjectManager
+from app.engines import sound_designer
+
+
+class DesignTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmpdir = Path(cls.tmp.name)
+        cls.project, cls.cfg, cls.lib, cls.files = helpers.make_analysed_project(cls.tmpdir)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def _copy(self):
+        project = copy.deepcopy(self.project)
+        project.design = None
+        return project
+
+    def test_all_presets_generate_valid_designs(self):
+        for preset_id in design_preset_ids():
+            project = self._copy()
+            design = sound_designer.generate_sound_design(project, self.lib, preset_id=preset_id, mode="auto")
+            self.assertEqual(design.preset_id, preset_id)
+            self.assertTrue(all(c.status == "approved" for c in design.clips))
+            tracks = {c.track for c in design.clips}
+            self.assertIn("A2", tracks, preset_id)  # voice processing active for every preset
+            self.assertIn("A3", tracks, preset_id)  # music
+            self.assertIn("A5", tracks, preset_id)  # ambience matches forest/city/office
+            self.assertEqual(design.stats["music_clips"], 3)
+            self.assertEqual(design.stats["ambient_clips"], 3)
+            for clip in design.clips:
+                self.assertGreater(clip.duration, 0.0)
+                self.assertGreaterEqual(clip.start, 0.0)
+                if clip.source_kind == SOURCE_KIND_ASSET:
+                    self.assertTrue(Path(clip.source_path).is_file())
+                    self.assertTrue(clip.reason, preset_id)
+            self.assertIsNotNone(design.master.target_lufs)
+
+    def test_sfx_budget_and_ambience_mapping(self):
+        project = self._copy()
+        design = sound_designer.generate_sound_design(project, self.lib, preset_id="cinematic", mode="auto")
+        sfx = [c for c in design.clips if c.track in ("A4", "A6")]
+        duration = project.video.duration
+        budget = max(3, math.ceil(duration / 60.0 * 3.5))
+        self.assertLessEqual(len(sfx), budget)
+        self.assertTrue(all(c.reason for c in sfx))
+        amb = [c for c in design.clips if c.track == "A5"]
+        self.assertEqual(len(amb), 3)
+        envs = [s.environment for s in project.analysis.scenes]
+        self.assertEqual(envs, ["forest", "city", "office"])
+        self.assertEqual([c.name for c in amb], ["forest_ambience_birds", "city_traffic_ambience", "office_roomtone_ambience"])
+        self.assertTrue(all(c.loop for c in amb))
+        self.assertTrue(all(c.fade_in > 0 and c.fade_out > 0 for c in amb))
+
+    def test_music_respects_silence_hint(self):
+        project = self._copy()
+        project.analysis.scenes[1].music_needed = False
+        design = sound_designer.generate_sound_design(project, self.lib, preset_id="documentary", mode="auto")
+        starts = [round(c.start, 2) for c in design.clips if c.track == "A3"]
+        self.assertNotIn(round(project.analysis.scenes[1].start, 2), starts)
+        self.assertTrue(any("silence" in note for note in design.notes))
+
+    def test_director_mode_and_decisions(self):
+        project = self._copy()
+        design = sound_designer.generate_sound_design(project, self.lib, preset_id="cinematic", mode="director")
+        proposed = [c for c in design.clips if c.status == "proposed"]
+        dialogue = [c for c in design.clips if c.role in ("dialogue", "dialogue_processed")]
+        self.assertTrue(proposed)
+        self.assertEqual(len(dialogue), 2)
+        self.assertTrue(all(c.status == "approved" for c in dialogue))
+        reject_id, approve_id = proposed[0].id, proposed[1].id
+        changed = sound_designer.apply_director_decisions(design, {reject_id: False, approve_id: True, dialogue[0].id: False})
+        self.assertEqual(changed, 2)
+        self.assertEqual(find_clip(design, reject_id).status, "rejected")
+        self.assertEqual(find_clip(design, approve_id).status, "approved")
+        self.assertEqual(find_clip(design, dialogue[0].id).status, "approved")  # dialogue decisions ignored
+        remaining = len(proposed) - 2
+        approved_count = sound_designer.approve_all_proposed(design)
+        self.assertEqual(approved_count, remaining)
+        self.assertTrue(all(c.status != "proposed" for c in design.clips))
+
+    def test_regenerate_range_targets_only_selected_track_and_scene(self):
+        project = self._copy()
+        design = sound_designer.generate_sound_design(project, self.lib, preset_id="commercial", mode="auto")
+        project.design = design
+        scene = project.analysis.scenes[1]
+        before_ids = {c.id for c in design.clips}
+        untouched = {c.id: (c.track, c.asset_id, round(c.start, 3)) for c in design.clips if not (c.track == "A3" and abs(c.start - scene.start) < 0.01)}
+        sound_designer.regenerate_range(project, self.lib, scene.start, scene.end, tracks=["A3"], variant=1)
+        after_ids = {c.id for c in design.clips}
+        self.assertTrue(any(cid not in after_ids for cid in before_ids))
+        for clip in design.clips:
+            if clip.id in untouched:
+                self.assertEqual((clip.track, clip.asset_id, round(clip.start, 3)), untouched[clip.id])
+        new_music = [c for c in design.clips if c.track == "A3" and abs(c.start - scene.start) < 0.01]
+        self.assertEqual(len(new_music), 1)
+        self.assertEqual(len([c for c in design.clips if c.track == "A3"]), 3)
+        self.assertEqual(design.stats.get("last_regenerated_tracks"), ["A3"])
+
+    def test_empty_library_generates_dialogue_only_with_notes(self):
+        empty_lib = AudioLibrary(self.tmpdir / "empty_library.sqlite", self.cfg)
+        project = self._copy()
+        design = sound_designer.generate_sound_design(project, empty_lib, preset_id="youtube_education", mode="auto")
+        self.assertEqual({c.track for c in design.clips}, {"A1", "A2"})
+        joined = " ".join(design.notes).lower()
+        self.assertIn("music", joined)
+        self.assertIn("ambient", joined)
+
+    def test_apply_design_settings(self):
+        project = self._copy()
+        design = sound_designer.generate_sound_design(project, self.lib, preset_id="youtube_education", mode="auto")
+        project.design = design
+        sound_designer.apply_design_settings(project, {"voice_enabled": False, "mastering_preset": "broadcast", "target_lufs": -20.0})
+        roles = {c.track: c for c in design.clips if c.role in ("dialogue", "dialogue_processed")}
+        self.assertNotIn("A2", roles)
+        self.assertIn("A1", roles)
+        self.assertFalse(find_track(design, "A1").muted)
+        self.assertEqual(design.master.preset, "broadcast")
+        self.assertEqual(design.master.target_lufs, -20.0)
+        self.assertEqual(design.master.true_peak_db, -2.0)
+        sound_designer.apply_design_settings(project, {"voice_enabled": True, "voice_profile": "podcast"})
+        roles = {c.track: c for c in design.clips if c.role in ("dialogue", "dialogue_processed")}
+        self.assertIn("A2", roles)
+        self.assertTrue(find_track(design, "A1").muted)
+        self.assertEqual(design.voice.profile, "podcast")
+        sound_designer.apply_design_settings(project, {"preset_id": "cinematic"})
+        self.assertEqual(design.preset_id, "cinematic")
+        self.assertEqual(design.master.preset, "cinema")
+        self.assertEqual(design.ducking.cinematic_db, -4.0)
+
+    def test_base_design_without_audio_has_no_dialogue_clips(self):
+        project = self._copy()
+        project.video.has_audio = False
+        design = sound_designer.build_base_design(project, "podcast", "auto")
+        self.assertEqual([c for c in design.clips if c.role in ("dialogue", "dialogue_processed")], [])
+        self.assertEqual([t.id for t in design.tracks], ["A1", "A2", "A3", "A4", "A5", "A6"])
+
+
+class ProjectManagerFlowTests(unittest.TestCase):
+    def test_manager_end_to_end(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            cfg = AppConfig(home_dir=tmpdir / "home")
+            cfg.ensure_dirs()
+            lib, _ = helpers.make_library(tmpdir, cfg)
+            mgr = ProjectManager(cfg, lib)
+            video = helpers.make_video(tmpdir / "flow.mp4", scene_seconds=2.0)
+            mgr.new_project("Flow")
+            info = mgr.import_video(video)
+            self.assertTrue(info.has_audio)
+            self.assertEqual(mgr.project.name, "Flow")
+            analysis = mgr.analyze_video(use_ai=False)
+            self.assertEqual(len(analysis.scenes), 3)
+            design = mgr.generate_design(preset_id="youtube_education", mode="auto")
+            self.assertTrue(design.clips)
+            # manual add / replace asset
+            music_assets = lib.list_assets(kind="music")
+            clip = mgr.add_asset_to_timeline(music_assets[0].id, at_time=0.5)
+            self.assertEqual((clip.track, clip.role), ("A3", "music"))
+            self.assertAlmostEqual(clip.start, 0.5)
+            replaced = mgr.replace_clip_asset(clip.id, music_assets[1].id)
+            self.assertEqual(replaced.asset_id, music_assets[1].id)
+            # save / open roundtrip
+            path = mgr.save_project(tmpdir / "flow.aadproj")
+            self.assertTrue(path.is_file())
+            self.assertFalse(mgr.dirty)
+            mgr2 = ProjectManager(cfg, lib)
+            mgr2.open_project(path)
+            self.assertEqual(len(mgr2.project.design.clips), len(mgr.project.design.clips))
+            self.assertEqual(mgr2.project.analysis.scenes[0].environment, analysis.scenes[0].environment)
+            self.assertEqual(mgr2.file_path, path)
+            with self.assertRaises(ProjectError):
+                mgr2.open_project(tmpdir / "nope.aadproj")
+            # previews
+            track_preview = mgr2.preview_track_audio("A3")
+            self.assertTrue(Path(track_preview["path"]).is_file())
+            self.assertEqual(len(track_preview["peaks"]), 1000)
+            self.assertEqual(track_preview["label"], "A3 Background Music")
+            clip_preview = mgr2.preview_clip_audio(clip.id)
+            self.assertTrue(Path(clip_preview["path"]).is_file())
+            before = mgr2.preview_voice_audio(False, max_seconds=1.5)
+            after = mgr2.preview_voice_audio(True, max_seconds=1.5)
+            self.assertIn("loudness", before)
+            self.assertTrue(Path(after["path"]).is_file())
+            self.assertTrue(after["report"]["enabled"])
+            # preview video mux
+            preview = mgr2.render_preview_video()
+            self.assertFalse(preview["audio_only"])
+            self.assertTrue(Path(preview["path"]).is_file())
+            self.assertAlmostEqual(preview["duration"], 6.0, delta=0.1)
+            self.assertLessEqual(preview["loudness"]["true_peak_db"], -1.0 + 0.05)
+            self.assertEqual(len(preview["peaks"]), 1000)
+            # regenerate via manager
+            before_ids = {c.id for c in mgr2.project.design.clips}
+            mgr2.regenerate_range(0.0, 2.0, tracks=["A3"], variant=2)
+            self.assertTrue(mgr2.dirty)
+            self.assertTrue(any(c.id not in before_ids for c in mgr2.project.design.clips))
+
+    def test_manager_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = AppConfig(home_dir=Path(tmp) / "home")
+            cfg.ensure_dirs()
+            mgr = ProjectManager(cfg)
+            with self.assertRaises(ProjectError):
+                mgr.analyze_video()
+            with self.assertRaises(ProjectError):
+                mgr.generate_design()
+            with self.assertRaises(ProjectError):
+                mgr.save_project()
+            with self.assertRaises(ProjectError):
+                mgr.import_video(Path(tmp) / "missing.mp4")
+
+
+if __name__ == "__main__":
+    unittest.main()

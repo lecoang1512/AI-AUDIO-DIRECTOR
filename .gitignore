@@ -1,0 +1,63 @@
+# --- Secrets & local configuration (never commit) ---
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+secrets/
+config/local*.json
+config/*.local.json
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyd
+.venv/
+venv/
+env/
+.eggs/
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# --- AI Audio Director runtime data ---
+.ai_audio_director/
+*.aadproj.lock
+
+# --- Media: never commit private footage, licensed music or renders ---
+*.mp4
+*.mov
+*.mkv
+*.avi
+*.webm
+*.m4v
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.aac
+*.aiff
+demo_library/
+demo.mp4
+demo_media/
+exports/
+outputs/
+*.zip
+
+# keep documentation images
+!docs/images/*.png
+!docs/images/*.svg
+
+# --- OS / editors ---
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
