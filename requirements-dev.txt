@@ -1,0 +1,5 @@
+# Test / CI dependencies. The automated test-suite runs headless and does not
+# need PySide6: it exercises the core engine, CLI and exporters directly.
+numpy>=1.26,<3
+opencv-python-headless>=4.8
+pytest>=8.0

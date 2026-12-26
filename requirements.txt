@@ -1,0 +1,9 @@
+# AI Audio Director - runtime dependencies (Windows, macOS, Linux)
+# Python 3.10+ is required.
+#
+# FFmpeg and FFprobe must be installed separately and be available on PATH
+# (or configure their paths in Settings > Paths & Data, or via AAD_FFMPEG /
+# AAD_FFPROBE environment variables). See README.md > Installation.
+numpy>=1.26,<3
+opencv-python>=4.8
+PySide6>=6.6,<7

@@ -1,0 +1,10 @@
+# Optional extras - only needed if you want the feature listed next to them.
+#
+# faster-whisper: local (offline) speech-to-text provider.
+#   Enable it in Settings > AI Providers (Speech-to-Text) or with:
+#     AAD_STT_PROVIDER=faster_whisper
+#     AAD_WHISPER_MODEL=small          # tiny | base | small | medium | large-v3
+#     AAD_WHISPER_DEVICE=auto          # auto | cpu | cuda
+#     AAD_WHISPER_COMPUTE_TYPE=int8    # int8 | float16 | float32
+#   The model is downloaded by faster-whisper on first use.
+faster-whisper>=1.0
