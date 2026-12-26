@@ -1,30 +1,41 @@
-"""Thanh timeline tổng quan đơn giản (chỉ đọc) cho 6 track A1–A6.
+"""Timeline tổng quan 6 track A1–A6 (thao tác trực tiếp bằng chuột).
 
 - Nhãn track nằm trong cột trái cố định (HEADER_W); clip được ``setClipRect`` vào
   vùng nội dung nên không bao giờ đè lên nhãn.
-- Click vào clip để chọn; click vào thước thời gian để tua video.
-- Không kéo/thả/sửa trực tiếp ở đây — chỉnh sửa nằm ở bảng clip (dưới) và panel phải.
+- **Kéo thân clip** để dời clip (đổi ``start``).
+- **Kéo mép trái** clip để cắt/ nối dài phần đầu (đổi ``start`` + ``duration`` và
+  tăng/giảm ``in_point`` để âm thanh vẫn khớp hình).
+- **Kéo mép phải** clip để thu ngắn hoặc kéo dài phần cuối (đổi ``duration``).
+- Click vào thước thời gian để tua video/preview tới vị trí đó.
+- Khi thả chuột, phát tín hiệu ``clipEdited(clip_id, {start, duration, in_point})``
+  để cửa sổ chính áp dụng vào thiết kế (cùng đường xử lý với panel phải).
 """
 
 from __future__ import annotations
+
+from typing import Optional
 
 from PySide6.QtCore import QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from app.core.labels_vi import track_vi
-from app.core.models import TRACK_ORDER, find_clip
+from app.core.models import TRACK_ORDER
+from app.timeline.engine import compute_drag_edit
 from app.ui.theme import COLORS, TRACK_COLORS, font
 
 HEADER_W = 156
 RULER_H = 22
 ROW_H = 26
+EDGE_PX = 7            # vùng bắt mép clip để kéo thu ngắn / kéo dài
+MIN_TRIM_PX = 18       # clip quá hẹp thì chỉ kéo dời, không trim
 
 
 class SimpleTimeline(QWidget):
     clipSelected = Signal(str)
     selectionCleared = Signal()
     seekRequested = Signal(float)
+    clipEdited = Signal(str, dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -32,17 +43,33 @@ class SimpleTimeline(QWidget):
         self._duration = 0.1
         self._playhead = 0.0
         self._selected = ""
+        self._drag_clip_id = ""
+        self._drag_mode = ""
+        self._drag_press_x = 0.0
+        self._drag_press_time = 0.0
+        self._drag_orig_start = 0.0
+        self._drag_orig_dur = 0.0
+        self._drag_orig_in = 0.0
+        self._drag_new_start: Optional[float] = None
+        self._drag_new_dur: Optional[float] = None
+        self._drag_edit: Optional[dict] = None
+        self._drag_moved = False
         self.setFixedHeight(RULER_H + ROW_H * len(TRACK_ORDER) + 2)
         self.setMinimumWidth(420)
+        self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Bấm vào clip để chọn (chỉnh sửa ở bảng bên dưới / panel phải). Bấm vào thước thời gian để tua video.")
+        self.setToolTip(
+            "Kéo thân clip để dời clip · kéo mép trái/phải để thu ngắn hoặc kéo dài · "
+            "bấm vào clip để chọn (sửa chi tiết ở panel phải) · bấm vào thước thời gian để tua video."
+        )
 
     # ------------------------------------------------------------- setters
     def set_design(self, design, duration: float) -> None:
         self._design = design
         self._duration = max(0.1, float(duration or 0.0))
-        if self._selected and find_clip(design, self._selected) is None:
+        if self._selected and self._clip_by_id(self._selected) is None:
             self._selected = ""
+        self._cancel_drag()
         self.update()
 
     def set_playhead(self, t: float) -> None:
@@ -55,6 +82,22 @@ class SimpleTimeline(QWidget):
     def set_selected(self, clip_id: str) -> None:
         self._selected = clip_id or ""
         self.update()
+
+    def _clip_by_id(self, clip_id: str):
+        if self._design is None or not clip_id:
+            return None
+        for clip in self._design.clips:
+            if clip.id == clip_id:
+                return clip
+        return None
+
+    def _cancel_drag(self) -> None:
+        self._drag_clip_id = ""
+        self._drag_mode = ""
+        self._drag_new_start = None
+        self._drag_new_dur = None
+        self._drag_edit = None
+        self._drag_moved = False
 
     # ----------------------------------------------------------- coordinates
     def _content_width(self) -> float:
@@ -69,6 +112,44 @@ class SimpleTimeline(QWidget):
     def _row_at(self, y: float) -> int:
         idx = int((float(y) - RULER_H) // ROW_H)
         return idx if 0 <= idx < len(TRACK_ORDER) else -1
+
+    def _display_range(self, clip) -> tuple[float, float]:
+        """(start, end) đang hiển thị — trong lúc kéo dùng giá trị xem trước."""
+        if clip.id == self._drag_clip_id and self._drag_new_start is not None and self._drag_new_dur is not None:
+            return self._drag_new_start, self._drag_new_start + self._drag_new_dur
+        return float(clip.start), float(clip.end)
+
+    def _hit_test(self, x: float, y: float):
+        """Trả về (clip, mode) với mode ∈ {'trim_l', 'trim_r', 'move'} hoặc (None, '')."""
+        if x < HEADER_W or self._design is None:
+            return None, ""
+        row = self._row_at(y)
+        if row < 0:
+            return None, ""
+        track_id = TRACK_ORDER[row]
+        best_edge = None
+        best_dist = 1e9
+        containing = None
+        for clip in self._design.clips:
+            if clip.track != track_id:
+                continue
+            start, end = self._display_range(clip)
+            x0 = self.time_to_x(start)
+            x1 = self.time_to_x(end)
+            if x1 - x0 >= MIN_TRIM_PX:
+                d_left = abs(x - x0)
+                d_right = abs(x - x1)
+                if d_left <= EDGE_PX and d_left < best_dist:
+                    best_edge, best_dist = (clip, "trim_l"), d_left
+                if d_right <= EDGE_PX and d_right < best_dist:
+                    best_edge, best_dist = (clip, "trim_r"), d_right
+            if x0 <= x <= x1 and containing is None:
+                containing = clip
+        if best_edge is not None:
+            return best_edge
+        if containing is not None:
+            return containing, "move"
+        return None, ""
 
     # -------------------------------------------------------------- painting
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
@@ -117,16 +198,23 @@ class SimpleTimeline(QWidget):
                     if clip.track not in TRACK_ORDER:
                         continue
                     row = TRACK_ORDER.index(clip.track)
-                    x0 = self.time_to_x(clip.start)
-                    x1 = self.time_to_x(clip.end)
+                    c_start, c_end = self._display_range(clip)
+                    x0 = self.time_to_x(c_start)
+                    x1 = self.time_to_x(c_end)
                     rect = QRectF(x0, RULER_H + row * ROW_H + 3, max(2.0, x1 - x0), ROW_H - 6)
                     color = QColor(TRACK_COLORS.get(clip.track, "#8899aa"))
                     visible = clip.enabled and clip.status == "approved"
-                    color.setAlpha(160 if visible else 60)
+                    color.setAlpha(170 if visible else 70)
                     painter.setBrush(color)
                     selected = clip.id == self._selected
                     painter.setPen(QPen(QColor("#ffffff") if selected else QColor(COLORS["border"]), 1.6 if selected else 1.0))
                     painter.drawRoundedRect(rect, 3, 3)
+                    # tay nắm kéo mép cho clip đang chọn (đủ rộng)
+                    if selected and rect.width() >= MIN_TRIM_PX:
+                        handle = QColor("#ffffff")
+                        handle.setAlpha(200)
+                        painter.fillRect(QRectF(rect.left() + 1, rect.top() + 3, 3, rect.height() - 6), handle)
+                        painter.fillRect(QRectF(rect.right() - 4, rect.top() + 3, 3, rect.height() - 6), handle)
             # playhead
             px = int(self.time_to_x(self._playhead))
             painter.setPen(QPen(QColor(COLORS["accent"]), 1.5))
@@ -157,25 +245,78 @@ class SimpleTimeline(QWidget):
         if pos.y() < RULER_H:
             self.seekRequested.emit(float(self.x_to_time(pos.x())))
             return
-        row = self._row_at(pos.y())
-        if row < 0 or self._design is None:
+        clip, mode = self._hit_test(pos.x(), pos.y())
+        if clip is None:
             if self._selected:
                 self._selected = ""
                 self.selectionCleared.emit()
                 self.update()
             return
-        track_id = TRACK_ORDER[row]
-        t = self.x_to_time(pos.x())
-        hit = None
-        for clip in self._design.clips:
-            if clip.track == track_id and clip.start <= t <= clip.end:
-                hit = clip
-                break
-        if hit is not None:
-            self._selected = hit.id
-            self.clipSelected.emit(hit.id)
-        elif self._selected:
-            self._selected = ""
-            self.selectionCleared.emit()
+        # chọn clip + bắt đầu kéo
+        self._selected = clip.id
+        self.clipSelected.emit(clip.id)
+        self._drag_clip_id = clip.id
+        self._drag_mode = mode
+        self._drag_press_x = float(pos.x())
+        self._drag_press_time = float(self.x_to_time(pos.x()))
+        self._drag_orig_start = float(clip.start)
+        self._drag_orig_dur = float(clip.duration)
+        self._drag_orig_in = float(clip.in_point)
+        self._drag_new_start = self._drag_orig_start
+        self._drag_new_dur = self._drag_orig_dur
+        self._drag_edit = None
+        self._drag_moved = False
         self.update()
-        super().mousePressEvent(event)
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
+        pos = event.position()
+        if self._drag_clip_id and (event.buttons() & Qt.MouseButton.LeftButton):
+            dx_px = float(pos.x()) - self._drag_press_x
+            if abs(dx_px) >= 2.0:
+                delta = float(self.x_to_time(pos.x())) - self._drag_press_time
+                edit = compute_drag_edit(
+                    self._drag_mode,
+                    self._drag_orig_start,
+                    self._drag_orig_dur,
+                    self._drag_orig_in,
+                    delta,
+                    self._duration,
+                )
+                self._drag_edit = edit
+                self._drag_new_start = edit["start"]
+                self._drag_new_dur = edit["duration"]
+                self._drag_moved = True
+                self.update()
+            event.accept()
+            return
+        # đổi con trỏ theo vùng (mép clip ↔ thân clip)
+        if pos.x() < HEADER_W or pos.y() < RULER_H:
+            self.setCursor(Qt.CursorShape.PointingHandCursor)
+        else:
+            clip, mode = self._hit_test(pos.x(), pos.y())
+            if clip is None:
+                self.setCursor(Qt.CursorShape.PointingHandCursor)
+            elif mode in ("trim_l", "trim_r"):
+                self.setCursor(Qt.CursorShape.SizeHorCursor)
+            else:
+                self.setCursor(Qt.CursorShape.OpenHandCursor)
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton and self._drag_clip_id:
+            clip_id = self._drag_clip_id
+            moved = self._drag_moved
+            edit = self._drag_edit
+            orig = {
+                "start": round(self._drag_orig_start, 3),
+                "duration": round(self._drag_orig_dur, 3),
+                "in_point": round(self._drag_orig_in, 3),
+            }
+            self._cancel_drag()
+            self.update()
+            if moved and edit is not None and edit != orig:
+                self.clipEdited.emit(clip_id, edit)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)

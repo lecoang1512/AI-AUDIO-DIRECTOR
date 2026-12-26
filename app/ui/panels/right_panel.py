@@ -16,6 +16,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QScrollArea,
+    QSizePolicy,
     QVBoxLayout,
     QWidget,
 )
@@ -30,6 +31,7 @@ DIALOGUE_ROLES = ("dialogue", "dialogue_processed")
 class RightPanel(QFrame):
     dialogueSettingsApplyRequested = Signal(dict)   # {dialogue_enabled, voice_enabled, dialogue_gain_db}
     voicePreviewRequested = Signal(bool)            # True = giọng đã xử lý, False = giọng gốc
+    stopAudioRequested = Signal()                   # dừng mọi âm thanh đang phát thử
     clipUpdateRequested = Signal(str, dict)
     previewClipRequested = Signal(str)
     deleteClipRequested = Signal(str)
@@ -50,9 +52,13 @@ class RightPanel(QFrame):
         scroll = QScrollArea(self)
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._scroll = scroll
         outer.addWidget(scroll)
-        content = QWidget(scroll)
+        content = QWidget()
+        content.setMinimumWidth(0)
         scroll.setWidget(content)
+        self._content = content
         layout = QVBoxLayout(content)
         layout.setContentsMargins(10, 10, 10, 10)
         layout.setSpacing(8)
@@ -99,7 +105,14 @@ class RightPanel(QFrame):
         self.apply_dialogue_btn = QPushButton("Áp dụng âm thanh gốc", self.audio_group)
         self.apply_dialogue_btn.setProperty("class", "accent")
         self.apply_dialogue_btn.setToolTip("Lưu lựa chọn bật/tắt tiếng gốc, tăng cường giọng và âm lượng vào thiết kế hiện tại")
-        audio_layout.addWidget(self.apply_dialogue_btn)
+        self.stop_audio_btn = QPushButton("■ Dừng phát", self.audio_group)
+        self.stop_audio_btn.setFixedWidth(96)
+        self.stop_audio_btn.setToolTip("Dừng mọi âm thanh đang phát thử (giọng gốc, clip, nhạc nền, SFX, ambient)")
+        audio_btn_row = QHBoxLayout()
+        audio_btn_row.setSpacing(5)
+        audio_btn_row.addWidget(self.apply_dialogue_btn, 1)
+        audio_btn_row.addWidget(self.stop_audio_btn)
+        audio_layout.addLayout(audio_btn_row)
         layout.addWidget(self.audio_group)
 
         # ================================================ CLIP ĐANG CHỌN
@@ -159,6 +172,10 @@ class RightPanel(QFrame):
         self.mastering_combo = QComboBox(self.design_group)
         for preset_id, data in load_mastering_presets().items():
             self.mastering_combo.addItem(str(data.get("name", preset_id)), preset_id)
+        for combo in (self.preset_combo, self.mastering_combo):
+            combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+            combo.setMinimumContentsLength(6)
+            combo.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         self.target_spin = QDoubleSpinBox(self.design_group)
         self.target_spin.setRange(-40.0, -5.0)
         self.target_spin.setSingleStep(0.5)
@@ -187,8 +204,19 @@ class RightPanel(QFrame):
         layout.addWidget(self.design_group)
         layout.addStretch(1)
 
+        for spin in (
+            self.dialogue_gain_spin, self.start_spin, self.duration_spin, self.gain_spin,
+            self.fade_in_spin, self.fade_out_spin, self.target_spin, self.peak_spin,
+        ):
+            spin.setMinimumWidth(92)
+            spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+
+        # giữ nội dung đúng bằng bề rộng khung nhìn → không bao giờ bị cắt ngang
+        self._scroll.verticalScrollBar().rangeChanged.connect(self._fit_content_width)
+
         # wiring
         self.apply_dialogue_btn.clicked.connect(self._on_apply_dialogue)
+        self.stop_audio_btn.clicked.connect(self.stopAudioRequested.emit)
         self.voice_before_btn.clicked.connect(lambda: self.voicePreviewRequested.emit(False))
         self.voice_after_btn.clicked.connect(lambda: self.voicePreviewRequested.emit(True))
         self.apply_clip_btn.clicked.connect(self._on_apply_clip)
@@ -208,6 +236,8 @@ class RightPanel(QFrame):
         spin.setSingleStep(0.05)
         spin.setDecimals(2)
         spin.setSuffix(" s")
+        spin.setMinimumWidth(92)
+        spin.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         return spin
 
     # ---------------------------------------------------- âm thanh gốc
@@ -259,13 +289,16 @@ class RightPanel(QFrame):
             self.fade_in_spin.setValue(float(clip.fade_in))
             self.fade_out_spin.setValue(float(clip.fade_out))
             for widget in self._clip_widgets:
-                widget.setEnabled(not is_dialogue)
-            self.apply_clip_btn.setEnabled(not is_dialogue)
+                widget.setEnabled(True)
+            self.apply_clip_btn.setEnabled(True)
             self.preview_clip_btn.setEnabled(True)
-            self.delete_clip_btn.setEnabled(not is_dialogue)
+            self.delete_clip_btn.setEnabled(True)
             hint = f"Đang chọn: '{clip.name or clip.id}' — {track_vi(clip.track)}."
             if is_dialogue:
-                hint += " Đây là âm thanh gốc của video — chỉnh ở mục 'Âm thanh gốc của video' phía trên."
+                hint += (
+                    " Đây là âm thanh gốc của video — kéo mép clip trên timeline để cắt/dời; "
+                    "bật/tắt và âm lượng tổng ở mục 'Âm thanh gốc của video' phía trên."
+                )
             self.clip_hint.setText(hint)
         finally:
             self._loading = False
@@ -351,3 +384,13 @@ class RightPanel(QFrame):
 
     def set_busy(self, busy: bool) -> None:
         self.setEnabled(not busy)
+
+    # ---------------------------------------------------------- layout giữ khung
+    def _fit_content_width(self, *_args) -> None:
+        width = self._scroll.viewport().width()
+        if width > 0 and self._content.width() != width:
+            self._content.setFixedWidth(width)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._fit_content_width()

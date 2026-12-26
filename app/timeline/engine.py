@@ -127,6 +127,61 @@ def apply_clip_changes(design: SoundDesign, clip_id: str, changes: dict[str, Any
     return clamp_clip(clip, timeline_duration)
 
 
+def compute_drag_edit(
+    mode: str,
+    start: float,
+    duration: float,
+    in_point: float,
+    delta: float,
+    timeline_duration: Optional[float] = None,
+    min_duration: float = MIN_CLIP_DURATION,
+) -> dict[str, float]:
+    """Compute the new ``{start, duration, in_point}`` after dragging a clip on the timeline.
+
+    ``mode``:
+      * ``"move"``   — shift the whole clip by *delta* seconds (clamped to the timeline).
+      * ``"trim_l"`` — drag the left edge: the head is cut/extended and ``in_point`` moves with
+        it, so the remaining audio stays in sync with the picture (cannot go before source 0).
+      * ``"trim_r"`` — drag the right edge: shorten or extend the tail.
+
+    The result is a plain dict so the helper is Qt-free and unit-testable.
+    """
+    start = max(0.0, float(start))
+    duration = max(min_duration, float(duration))
+    in_point = max(0.0, float(in_point))
+    delta = float(delta)
+    limit = float(timeline_duration) if timeline_duration and timeline_duration > 0 else None
+    end = start + duration
+
+    if mode == "move":
+        new_start = max(0.0, start + delta)
+        if limit is not None:
+            new_start = min(new_start, max(0.0, limit - duration))
+        return {"start": round(new_start, 3), "duration": round(duration, 3), "in_point": round(in_point, 3)}
+
+    if mode == "trim_l":
+        # clamp the new left edge between source 0 (in_point can't go negative) and
+        # min_duration before the current end
+        min_start = max(0.0, start - in_point)
+        max_start = end - min_duration
+        new_start = min(max(min_start, start + delta), max_start)
+        new_duration = end - new_start
+        new_in_point = in_point + (new_start - start)
+        return {
+            "start": round(new_start, 3),
+            "duration": round(new_duration, 3),
+            "in_point": round(max(0.0, new_in_point), 3),
+        }
+
+    if mode == "trim_r":
+        new_duration = max(min_duration, duration + delta)
+        if limit is not None:
+            new_duration = min(new_duration, max(min_duration, limit - start))
+        return {"start": round(start, 3), "duration": round(new_duration, 3), "in_point": round(in_point, 3)}
+
+    return {"start": round(start, 3), "duration": round(duration, 3), "in_point": round(in_point, 3)}
+
+
 def overlaps_in_track(design: SoundDesign, clip: AudioClip, exclude_id: Optional[str] = None) -> list[AudioClip]:
     return [
         other for other in design.clips

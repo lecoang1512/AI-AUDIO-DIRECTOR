@@ -12,6 +12,11 @@ editing, regeneration and the export outputs.
 > original video audio has its own control group, and scene/plan/report texts are Vietnamese.
 > Director mode, section regenerate and undo exist only in the engine/CLI. The GUI section
 > below describes the 0.1.0 layout; see CHANGELOG.md for the exact v0.2 changes.
+>
+> **UI note (v0.3.0):** the timeline is interactive again in a simple way — drag a clip
+> body to move it, drag its left/right edge to shorten/extend it (A1–A6); the video
+> preview shows OpenCV-decoded frames with WAV audio (OpenCV + Qt audio only); every
+> preview can be stopped (■ Dừng phát); the properties panel fits its width.
 
 ## 1. Desktop application
 

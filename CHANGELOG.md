@@ -4,6 +4,43 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.3.0] - 2026-12-27
+
+### Fixed — first real GUI run on macOS (4K H.264 video)
+
+- **"Nghe giọng gốc / giọng đã xử lý" NameError**: `_on_voice_preview_ready` referenced
+  the lambda parameter `processed`; `preview_voice_audio()` now returns `processed`
+  and the status line uses it.
+- **Video preview rewritten** (`VideoPreview`): frames are decoded in software with
+  OpenCV (`app/video/frame_reader.py`, new `FrameReader`) and displayed in a `QLabel`;
+  sound is a plain WAV played audio-only through Qt Multimedia. This removes the
+  macOS VideoToolbox decoder spam on 4K H.264/HEVC footage (`vt decoder cb: output
+  image buffer is null … No frame decoded?`) and makes the preview clock reliable.
+  - `ProjectManager.preview_source_audio()` extracts (and caches) the original audio
+    of the video as 48 kHz/16-bit WAV (`io.extract_audio_wav`, new).
+  - `render_preview_video()` now also reports `audio_path` and `video_path`.
+- **Preview ↔ timeline sync**: the audio clock drives `positionChanged` every 33 ms →
+  the timeline playhead and waveform follow playback; clicking the ruler / a scene
+  row seeks the preview (sound + frame) to the same time.
+- **Stop / toggle for every audio preview**: new **■ Dừng phát** button in the right
+  panel (`stopAudioRequested`); clicking the same "Nghe giọng gốc", "Nghe giọng đã
+  xử lý", "Nghe thử clip" or library ▶ button while it is playing stops it; starting
+  the video preview stops any audio preview and vice-versa.
+- **Interactive timeline**: drag a clip body to move it, drag its left/right edge to
+  shorten or extend it (`compute_drag_edit` in `app/timeline/engine.py`; left-edge
+  trims also advance `in_point` so the audio stays aligned). Works for A1–A6; edits
+  are emitted as `clipEdited` and applied through the same path as the right panel.
+  Clip fields are now editable for dialogue clips too.
+- **Properties panel no longer clipped**: horizontal scrollbar disabled, the scroll
+  content is pinned to the viewport width, combos/spin boxes use compact width
+  policies, so labels/buttons are never cut off. Window opens sized to the available
+  screen with smaller minimum sizes.
+
+### Tests
+
+- 91 tests (new: `compute_drag_edit` trim/move semantics, `FrameReader`, voice preview
+  `processed` flag, cached `preview_source_audio`, preview `audio_path`/`video_path`).
+
 ## [0.2.1] - 2026-12-27
 
 ### Fixed — macOS startup crash in timeline painting

@@ -1,23 +1,45 @@
-"""Video preview widget backed by Qt Multimedia, with a graceful fallback when
-QtMultimedia is unavailable."""
+"""Video preview widget: OpenCV frames + WAV audio through Qt Multimedia.
+
+* Frames are decoded in software by OpenCV (:class:`app.video.frame_reader.FrameReader`)
+  and painted into a ``QLabel`` — Qt never decodes video, so 4K H.264/HEVC phone or
+  drone footage cannot trigger the macOS VideoToolbox decoder errors
+  (``vt decoder cb: output image buffer is null``) any more.
+* Sound is a plain WAV played by ``QMediaPlayer`` (audio only).  The audio clock is
+  the master clock: while playing, the widget emits ``positionChanged`` every tick,
+  which moves the timeline playhead, and ``seek(ms)`` (from the timeline ruler or a
+  scene row) moves both the sound and the displayed frame.
+"""
 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Optional
 
-from PySide6.QtCore import Qt, QUrl, Signal
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QSlider, QVBoxLayout
+import numpy as np
+from PySide6.QtCore import QElapsedTimer, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtWidgets import (
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QPushButton,
+    QSizePolicy,
+    QSlider,
+    QVBoxLayout,
+)
 
-try:  # Qt Multimedia ships with PySide6; keep the UI importable if it is missing.
+from app.video.frame_reader import FrameReader
+
+try:  # Qt Multimedia ships with PySide6; keep the UI usable if it is missing.
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from PySide6.QtMultimediaWidgets import QVideoWidget
 
     MULTIMEDIA_AVAILABLE = True
 except Exception:  # pragma: no cover - depends on Qt installation
     QAudioOutput = None  # type: ignore
     QMediaPlayer = None  # type: ignore
-    QVideoWidget = None  # type: ignore
     MULTIMEDIA_AVAILABLE = False
+
+EMPTY_MESSAGE = "Chưa có video — bấm Import Video (Ctrl+I)"
 
 
 def _fmt_ms(ms: int) -> str:
@@ -33,45 +55,42 @@ class VideoPreview(QFrame):
 
     positionChanged = Signal(int)  # milliseconds
     durationChanged = Signal(int)
+    playbackStarted = Signal()
+
+    TICK_MS = 33
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self._player = None
-        self._audio = None
+        self._reader: Optional[FrameReader] = None
+        self._video_path = ""
+        self._audio_path = ""
+        self._label_text = "No media"
         self._duration_ms = 0
+        self._position_ms = 0
         self._slider_down = False
-        self._loading = False
+        self._playing = False
+        self._current_pixmap: Optional[QPixmap] = None
+        self._use_wallclock = True
+        self._wall_base_ms = 0
+        self._clock = QElapsedTimer()
+
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
         self._stage = QFrame(self)
         self._stage.setObjectName("VideoStage")
-        self._stage.setMinimumHeight(180)
+        self._stage.setMinimumHeight(160)
+        self._stage.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         stage_layout = QVBoxLayout(self._stage)
         stage_layout.setContentsMargins(2, 2, 2, 2)
-        if MULTIMEDIA_AVAILABLE:
-            self._video = QVideoWidget(self._stage)
-            self._video.setMinimumHeight(180)
-            stage_layout.addWidget(self._video)
-            self._player = QMediaPlayer(self)
-            self._audio = QAudioOutput(self)
-            self._player.setAudioOutput(self._audio)
-            self._player.setVideoOutput(self._video)
-            self._player.positionChanged.connect(self._on_position)
-            self._player.durationChanged.connect(self._on_duration)
-            self._audio.setVolume(0.9)
-        else:
-            self._video = None
-            placeholder = QLabel(
-                "Video preview needs Qt Multimedia (included in the normal PySide6 install).\n"
-                "Analysis, sound design and export remain available from the CLI (python -m app.cli).",
-                self._stage,
-            )
-            placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            placeholder.setWordWrap(True)
-            placeholder.setObjectName("Muted")
-            stage_layout.addWidget(placeholder)
+        self._video = QLabel(self._stage)
+        self._video.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._video.setMinimumHeight(150)
+        self._video.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
+        self._video.setStyleSheet("background: #05080c; color: #8b98a5;")
+        self._video.setText(EMPTY_MESSAGE)
+        stage_layout.addWidget(self._video)
         layout.addWidget(self._stage, 1)
 
         controls = QFrame(self)
@@ -81,11 +100,11 @@ class VideoPreview(QFrame):
         bar.setSpacing(8)
         self._play_btn = QPushButton("▶", controls)
         self._play_btn.setFixedWidth(38)
-        self._play_btn.setToolTip("Play / pause")
+        self._play_btn.setToolTip("Play / pause (Phát / tạm dừng)")
         self._play_btn.clicked.connect(self.toggle)
         self._stop_btn = QPushButton("■", controls)
         self._stop_btn.setFixedWidth(34)
-        self._stop_btn.setToolTip("Stop")
+        self._stop_btn.setToolTip("Stop (Dừng và về đầu)")
         self._stop_btn.clicked.connect(self.stop)
         self._slider = QSlider(Qt.Orientation.Horizontal, controls)
         self._slider.setRange(0, 0)
@@ -103,79 +122,221 @@ class VideoPreview(QFrame):
         bar.addWidget(self._mode_label)
         layout.addWidget(controls)
 
-        self._play_btn.setEnabled(MULTIMEDIA_AVAILABLE)
-        self._stop_btn.setEnabled(MULTIMEDIA_AVAILABLE)
+        # Audio playback: WAV only (never a video container → no Qt video decoder).
+        self._player = None
+        self._audio = None
+        if MULTIMEDIA_AVAILABLE:
+            self._player = QMediaPlayer(self)
+            self._audio = QAudioOutput(self)
+            self._player.setAudioOutput(self._audio)
+            self._audio.setVolume(0.9)
+            self._player.mediaStatusChanged.connect(self._on_media_status)
+            self._player.durationChanged.connect(self._on_player_duration)
+
+        self._timer = QTimer(self)
+        self._timer.setInterval(self.TICK_MS)
+        self._timer.timeout.connect(self._on_tick)
+
+        self._play_btn.setEnabled(True)
+        self._stop_btn.setEnabled(True)
+
+    # ----------------------------------------------------------------- helpers
+    def _close_reader(self) -> None:
+        if self._reader is not None:
+            self._reader.close()
+        self._reader = None
+
+    def _has_media(self) -> bool:
+        return self._reader is not None or bool(self._audio_path)
+
+    def _set_message(self, text: str) -> None:
+        self._current_pixmap = None
+        self._video.setPixmap(QPixmap())
+        self._video.setText(text)
+
+    def _set_frame(self, frame: np.ndarray) -> None:
+        rgb = np.ascontiguousarray(frame[:, :, ::-1])
+        h, w = rgb.shape[:2]
+        if h <= 0 or w <= 0:
+            return
+        image = QImage(rgb.data, w, h, 3 * w, QImage.Format.Format_RGB888).copy()
+        self._current_pixmap = QPixmap.fromImage(image)
+        self._rescale_pixmap()
+
+    def _rescale_pixmap(self) -> None:
+        if self._current_pixmap is None or self._current_pixmap.isNull():
+            return
+        size = self._video.size()
+        if size.width() < 8 or size.height() < 8:
+            return
+        self._video.setPixmap(
+            self._current_pixmap.scaled(
+                size,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def _show_frame_at_ms(self, ms: int) -> None:
+        if self._reader is None:
+            return
+        frame = self._reader.frame_at_time(max(0.0, ms / 1000.0))
+        if frame is not None:
+            self._set_frame(frame)
+
+    def resizeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        super().resizeEvent(event)
+        self._rescale_pixmap()
 
     # ----------------------------------------------------------------- loading
-    def load(self, path: str | Path, label: str | None = None, autoplay: bool = False) -> None:
-        if self._player is None:
-            self._mode_label.setText("Preview unavailable (QtMultimedia missing)")
-            return
-        self._loading = True
-        try:
-            self._player.stop()
-            self._player.setSource(QUrl.fromLocalFile(str(path)))
-            self._duration_ms = 0
-            self._slider.setRange(0, 0)
-            self._slider.setValue(0)
-            self._time_label.setText("00:00 / 00:00")
-            self._mode_label.setText(label or Path(path).name)
-            self._play_btn.setText("▶")
-        finally:
-            self._loading = False
+    def load(
+        self,
+        video_path: str | Path,
+        audio_path: str | Path | None = None,
+        label: str | None = None,
+        autoplay: bool = False,
+        duration_ms: int | None = None,
+        audio_only: bool = False,
+    ) -> None:
+        """Load what should be previewed.
+
+        * ``video_path`` — file whose frames are shown with OpenCV (the original video;
+          the rendered preview uses the same video stream).
+        * ``audio_path`` — WAV to play (original audio extract, or the rendered mix WAV).
+        * ``audio_only=True`` — no video frames (muxing failed); only sound + a message.
+        """
+        self.stop()
+        self._close_reader()
+
+        self._video_path = str(video_path) if video_path else ""
+        self._audio_path = str(audio_path) if audio_path else ""
+        self._label_text = label or (Path(self._video_path).name if self._video_path else "No media")
+        self._mode_label.setText(self._label_text)
+        self._position_ms = 0
+
+        if self._video_path and not audio_only:
+            reader = FrameReader(self._video_path)
+            if reader.open():
+                self._reader = reader
+
+        dur = int(duration_ms or 0)
+        if dur <= 0 and self._reader is not None and self._reader.duration > 0:
+            dur = int(round(self._reader.duration * 1000.0))
+        self._duration_ms = max(0, dur)
+        self._slider.setRange(0, self._duration_ms)
+        self._slider.setValue(0)
+        self._update_time_label(0)
+
+        has_audio = bool(self._audio_path) and Path(self._audio_path).is_file()
+        if self._player is not None:
+            if has_audio:
+                self._player.setSource(QUrl.fromLocalFile(self._audio_path))
+                self._use_wallclock = False
+            else:
+                self._player.setSource(QUrl())
+                self._use_wallclock = True
+        else:
+            self._use_wallclock = True
+
+        self._play_btn.setText("▶")
+        if self._reader is not None:
+            self._show_frame_at_ms(0)
+        elif audio_only or (not self._video_path and has_audio):
+            self._set_message("Không có hình để xem trước — chỉ phát âm thanh")
+        elif not has_audio:
+            self._set_message("Không có hình ảnh/âm thanh để xem trước")
+        else:
+            self._set_message("Không giải mã được hình video — vẫn phát được âm thanh")
+
+        self.durationChanged.emit(self._duration_ms)
         if autoplay:
             self.play()
 
     def clear(self) -> None:
+        self._playing = False
+        self._timer.stop()
+        self._close_reader()
         if self._player is not None:
             self._player.stop()
             self._player.setSource(QUrl())
+        self._video_path = ""
+        self._audio_path = ""
+        self._label_text = "No media"
+        self._use_wallclock = True
         self._duration_ms = 0
+        self._position_ms = 0
         self._slider.setRange(0, 0)
+        self._slider.setValue(0)
         self._time_label.setText("00:00 / 00:00")
         self._mode_label.setText("No media")
         self._play_btn.setText("▶")
+        self._set_message(EMPTY_MESSAGE)
 
     # --------------------------------------------------------------- playback
     def play(self) -> None:
-        if self._player is not None:
+        if not self._has_media():
+            return
+        if self._duration_ms > 0 and self._position_ms >= self._duration_ms - 40:
+            self.seek(0)
+        self.playbackStarted.emit()
+        self._playing = True
+        if self._player is not None and not self._use_wallclock:
             self._player.play()
-            self._play_btn.setText("⏸")
+        else:
+            self._clock.restart()
+            self._wall_base_ms = self._position_ms
+        self._timer.start()
+        self._play_btn.setText("⏸")
 
     def pause(self) -> None:
-        if self._player is not None:
+        if not self._playing:
+            return
+        self._playing = False
+        self._timer.stop()
+        if self._player is not None and not self._use_wallclock:
             self._player.pause()
-            self._play_btn.setText("▶")
+        self._play_btn.setText("▶")
 
     def toggle(self) -> None:
-        if self._player is None:
-            return
-        if self._player.playbackState() == QMediaPlayer.PlaybackState.PlayingState:
+        if self._playing:
             self.pause()
         else:
             self.play()
 
     def stop(self) -> None:
+        self._playing = False
+        self._timer.stop()
         if self._player is not None:
             self._player.stop()
-            self._play_btn.setText("▶")
+        self._position_ms = 0
+        if self._reader is not None:
+            self._show_frame_at_ms(0)
+        if not self._slider_down:
+            self._slider.setValue(0)
+        self._update_time_label(0)
+        self._play_btn.setText("▶")
 
     def seek(self, ms: int) -> None:
-        if self._player is None:
-            return
         ms = max(0, int(ms))
-        if self._duration_ms:
+        if self._duration_ms > 0:
             ms = min(ms, self._duration_ms)
-        self._player.setPosition(ms)
+        self._position_ms = ms
+        if self._player is not None and not self._use_wallclock:
+            self._player.setPosition(ms)
+        elif self._playing:
+            self._wall_base_ms = ms
+            self._clock.restart()
+        self._show_frame_at_ms(ms)
         if not self._slider_down:
             self._slider.setValue(ms)
         self._update_time_label(ms)
+        self.positionChanged.emit(ms)
 
     def position_ms(self) -> int:
-        return int(self._player.position()) if self._player is not None else 0
+        return int(self._position_ms)
 
     def duration_ms(self) -> int:
-        return self._duration_ms
+        return int(self._duration_ms)
 
     def set_volume(self, percent: int) -> None:
         if self._audio is not None:
@@ -189,17 +350,57 @@ class VideoPreview(QFrame):
     def _update_time_label(self, position_ms: int) -> None:
         self._time_label.setText(f"{_fmt_ms(position_ms)} / {_fmt_ms(self._duration_ms)}")
 
-    def _on_position(self, ms: int) -> None:
+    def _on_tick(self) -> None:
+        if not self._playing:
+            return
+        if self._player is not None and not self._use_wallclock:
+            ms = int(self._player.position())
+        else:
+            ms = int(self._wall_base_ms + self._clock.elapsed())
+        if self._duration_ms > 0 and ms >= self._duration_ms:
+            self._finish_playback()
+            return
+        self._position_ms = ms
         if not self._slider_down:
-            self._slider.setValue(int(ms))
-        self._update_time_label(int(ms))
-        self.positionChanged.emit(int(ms))
+            self._slider.setValue(ms)
+        self._update_time_label(ms)
+        self.positionChanged.emit(ms)
+        if self._reader is not None:
+            frame = self._reader.frame_for_time(ms / 1000.0)
+            if frame is not None:
+                self._set_frame(frame)
 
-    def _on_duration(self, ms: int) -> None:
-        self._duration_ms = int(ms)
-        self._slider.setRange(0, int(ms))
-        self._update_time_label(self.position_ms())
-        self.durationChanged.emit(int(ms))
+    def _finish_playback(self) -> None:
+        self._playing = False
+        self._timer.stop()
+        if self._player is not None and not self._use_wallclock:
+            self._player.pause()
+        self._play_btn.setText("▶")
+        end = self._duration_ms if self._duration_ms > 0 else self._position_ms
+        self._position_ms = end
+        if not self._slider_down:
+            self._slider.setValue(end)
+        self._update_time_label(end)
+        self.positionChanged.emit(end)
+
+    def _on_media_status(self, status) -> None:
+        if self._player is None:
+            return
+        if status == QMediaPlayer.MediaStatus.EndOfMedia and self._playing:
+            self._finish_playback()
+        elif status == QMediaPlayer.MediaStatus.InvalidMedia:
+            # audio could not be played → keep the preview usable on a wall clock
+            self._use_wallclock = True
+            self._wall_base_ms = self._position_ms
+            self._clock.restart()
+
+    def _on_player_duration(self, ms: int) -> None:
+        ms = int(ms or 0)
+        if ms > 0 and self._duration_ms <= 0:
+            self._duration_ms = ms
+            self._slider.setRange(0, ms)
+            self._update_time_label(self._position_ms)
+            self.durationChanged.emit(ms)
 
     def _on_slider_pressed(self) -> None:
         self._slider_down = True

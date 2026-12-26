@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 
 from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
@@ -62,13 +62,22 @@ class MainWindow(QMainWindow):
         self.manager = ProjectManager(self.config)
         self.audio_preview = AudioPreview(self)
         self._worker: Optional[TaskWorker] = None
+        self._audio_preview_tag: tuple = ()
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._qc_md_text = QC_PLACEHOLDER
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1500, 980)
-        self.setMinimumSize(1240, 840)
+        screen = QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            self.resize(
+                min(1500, max(1120, avail.width() - 30)),
+                min(980, max(780, avail.height() - 50)),
+            )
+        else:
+            self.resize(1500, 980)
+        self.setMinimumSize(1120, 780)
 
         self._build_actions()
         self._build_menu()
@@ -157,9 +166,9 @@ class MainWindow(QMainWindow):
         self.middle_splitter.addWidget(self.bottom)
         self.middle_splitter.setStretchFactor(0, 3)
         self.middle_splitter.setStretchFactor(1, 2)
-        self.middle_splitter.setSizes([480, 430])
-        self.center.setMinimumHeight(330)
-        self.bottom.setMinimumHeight(400)
+        self.middle_splitter.setSizes([450, 410])
+        self.center.setMinimumHeight(250)
+        self.bottom.setMinimumHeight(370)
 
         self.splitter.addWidget(self.left)
         self.splitter.addWidget(self.middle_splitter)
@@ -196,14 +205,17 @@ class MainWindow(QMainWindow):
         # center panel
         self.center.sceneSelected.connect(self._on_scene_selected)
         self.center.preview.positionChanged.connect(self._on_video_position)
+        self.center.preview.playbackStarted.connect(self._on_video_playback_started)
         # bottom panel (timeline + clip table)
         self.bottom.clipSelected.connect(self._on_clip_selected)
         self.bottom.selectionCleared.connect(self._on_selection_cleared)
         self.bottom.previewClipRequested.connect(self._on_preview_clip)
         self.bottom.seekRequested.connect(self._on_seek_requested)
+        self.bottom.clipEdited.connect(self._on_clip_update_requested)
         # right panel
         self.right.dialogueSettingsApplyRequested.connect(self._on_dialogue_settings_apply)
         self.right.voicePreviewRequested.connect(self._on_voice_preview)
+        self.right.stopAudioRequested.connect(self._on_stop_audio_preview)
         self.right.clipUpdateRequested.connect(self._on_clip_update_requested)
         self.right.previewClipRequested.connect(self._on_preview_clip)
         self.right.deleteClipRequested.connect(self._on_delete_clip)
@@ -251,7 +263,13 @@ class MainWindow(QMainWindow):
     def _load_original_video(self) -> None:
         video = self.manager.project.video
         if video is not None and Path(video.path).is_file():
-            self.center.preview.load(video.path, label=f"Original video · {Path(video.path).name}")
+            audio = self.manager.preview_source_audio() if video.has_audio else None
+            self.center.preview.load(
+                video.path,
+                audio_path=audio,
+                label=f"Original video · {Path(video.path).name}",
+                duration_ms=int(round(float(video.duration or 0.0) * 1000)),
+            )
         else:
             self.center.preview.clear()
 
@@ -447,7 +465,7 @@ class MainWindow(QMainWindow):
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._invalidate_preview()
-        self.center.preview.load(path, label=f"Original video · {Path(path).name}")
+        self._load_original_video()
         self.bottom.set_playhead(0.0)
         self._refresh_all()
         self._set_status(
@@ -582,18 +600,50 @@ class MainWindow(QMainWindow):
     def _on_preview_clip(self, clip_id: str) -> None:
         if self.manager.project.design is None:
             return
+        tag = ("clip", clip_id)
+        if self._stop_if_same_preview_playing(tag):
+            return
+        self._audio_preview_tag = tag
+        self.center.preview.pause()
         self._run_task("Đang render clip để nghe thử…", lambda cb: self.manager.preview_clip_audio(clip_id), self._on_clip_preview_ready)
 
     def _on_clip_preview_ready(self, info: dict) -> None:
+        if self._audio_preview_tag[:1] != ("clip",):
+            return
         self.audio_preview.play(info["path"])
         loud = (info.get("loudness") or {}).get("integrated_lufs")
-        self._set_status(f"Đang phát thử clip ({info.get('duration', 0):.2f} giây, {loud} LUFS).")
+        self._set_status(
+            f"Đang phát thử clip ({info.get('duration', 0):.2f} giây, {loud} LUFS) — "
+            "bấm đúp lại dòng hoặc '■ Dừng phát' để dừng."
+        )
+
+    # ------------------------------------------------- audio preview control
+    def _stop_if_same_preview_playing(self, tag: tuple) -> bool:
+        """Bấm lại đúng nút đang phát → dừng phát. Trả về True nếu đã dừng."""
+        if tag and self._audio_preview_tag == tag and self.audio_preview.is_playing():
+            self.audio_preview.stop()
+            self._audio_preview_tag = ()
+            self._set_status("Đã dừng phát thử.")
+            return True
+        return False
+
+    def _on_stop_audio_preview(self) -> None:
+        self.audio_preview.stop()
+        self._audio_preview_tag = ()
+        self._set_status("Đã dừng phát thử.")
+
+    def _on_video_playback_started(self) -> None:
+        if self.audio_preview.is_playing() or self._audio_preview_tag:
+            self.audio_preview.stop()
+            self._audio_preview_tag = ()
 
     # ---------------------------------------------------------------- preview
     def _on_render_preview(self) -> None:
         if self.manager.project.design is None:
             QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
             return
+        self.audio_preview.stop()
+        self._audio_preview_tag = ()
         self._run_task("Đang render bản mix để nghe thử…", lambda cb: self.manager.render_preview_video(progress=cb), self._on_preview_rendered)
 
     def _on_preview_rendered(self, info: dict) -> None:
@@ -606,7 +656,18 @@ class MainWindow(QMainWindow):
             info.get("peaks"), float(info.get("duration", 0.0)),
             label=f"Bản mix cuối (preview) · {loud.get('integrated_lufs')} LUFS · đỉnh {loud.get('true_peak_db')} dBTP · QC: {qc.status if qc else 'n/a'}",
         )
-        self.center.preview.load(info["path"], label="Sound design preview" if not info.get("audio_only") else "Mix preview (audio only)", autoplay=True)
+        video = self.manager.project.video
+        video_path = info.get("video_path") or (video.path if video is not None else info["path"])
+        audio_only = bool(info.get("audio_only"))
+        audio_path = info.get("audio_path") or (info["path"] if audio_only else None)
+        self.center.preview.load(
+            video_path,
+            audio_path=audio_path,
+            label="Mix preview (audio only)" if audio_only else "Sound design preview",
+            autoplay=True,
+            duration_ms=int(round(float(info.get("duration", 0.0)) * 1000)),
+            audio_only=audio_only,
+        )
         self._refresh_reports()
         self.center.tabs.setCurrentIndex(2)
         self.center.show_qc_report()
@@ -620,6 +681,11 @@ class MainWindow(QMainWindow):
         if video is None or not video.has_audio:
             self._set_status("Video không có âm thanh để nghe thử.")
             return
+        tag = ("voice", processed)
+        if self._stop_if_same_preview_playing(tag):
+            return
+        self._audio_preview_tag = tag
+        self.center.preview.pause()
         self._run_task(
             "Đang chuẩn bị nghe thử giọng nói (30 giây đầu)…",
             lambda cb: self.manager.preview_voice_audio(processed, max_seconds=30.0),
@@ -627,16 +693,21 @@ class MainWindow(QMainWindow):
         )
 
     def _on_voice_preview_ready(self, info: dict) -> None:
+        if self._audio_preview_tag[:1] != ("voice",):
+            return
         self.audio_preview.play(info["path"])
         loud = (info.get("loudness") or {}).get("integrated_lufs")
         report = info.get("report") or {}
         detail = ""
-        if processed and report.get("enabled"):
+        if info.get("processed") and report.get("enabled"):
             detail = (
                 f" · {report.get('loudness_before_lufs')} → {report.get('loudness_after_lufs')} LUFS"
                 f" · nền ồn {report.get('noise_floor_before_db')} → {report.get('noise_floor_after_db')} dBFS"
             )
-        self._set_status(f"Nghe thử giọng: {info.get('label')} ({loud} LUFS){detail}")
+        self._set_status(
+            f"Đang phát thử giọng: {info.get('label')} ({loud} LUFS){detail} — "
+            "bấm lại nút hoặc '■ Dừng phát' để dừng."
+        )
 
     # ----------------------------------------------------------------- export
     def _on_export(self) -> None:
@@ -726,11 +797,16 @@ class MainWindow(QMainWindow):
         asset = self.manager.library.get(asset_id)
         if asset is None:
             return
-        if Path(asset.path).is_file():
-            self.audio_preview.play(asset.path)
-            self._set_status(f"Đang phát thử: {asset.name}")
-        else:
+        if not Path(asset.path).is_file():
             self._set_status(f"Không tìm thấy file: {asset.path}")
+            return
+        tag = ("asset", asset_id)
+        if self._stop_if_same_preview_playing(tag):
+            return
+        self._audio_preview_tag = tag
+        self.center.preview.pause()
+        self.audio_preview.play(asset.path)
+        self._set_status(f"Đang phát thử: {asset.name} — bấm lại ▶ hoặc '■ Dừng phát' để dừng.")
 
     def _on_add_asset(self, asset_id: str, _kind: str) -> None:
         if self.manager.project.video is None:

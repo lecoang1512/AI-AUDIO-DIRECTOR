@@ -15,7 +15,7 @@ DEFAULT_LABEL = "Waveform — press Render Preview (F7) or preview a track to se
 class WaveformWidget(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setMinimumHeight(84)
+        self.setMinimumHeight(60)
         self._peaks: np.ndarray | None = None
         self._duration = 0.0
         self._playhead = 0.0

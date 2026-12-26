@@ -25,11 +25,12 @@ class BottomPanel(QFrame):
     selectionCleared = Signal()
     previewClipRequested = Signal(str)
     seekRequested = Signal(float)
+    clipEdited = Signal(str, dict)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setObjectName("Panel")
-        self.setMinimumHeight(400)
+        self.setMinimumHeight(370)
         self._syncing = False
         self._clip_ids: list[str] = []
         layout = QVBoxLayout(self)
@@ -41,8 +42,9 @@ class BottomPanel(QFrame):
         title.setObjectName("PanelTitle")
         top.addWidget(title)
         self.hint = QLabel(
-            "Bấm vào clip (timeline hoặc bảng) để chọn và sửa ở panel phải · "
-            "Bấm vào thước thời gian để tua video · Nhấp đúp một dòng để nghe thử clip",
+            "Kéo thân clip trên timeline để dời · kéo mép clip để thu ngắn/kéo dài · "
+            "bấm clip để chọn và sửa ở panel phải · bấm thước thời gian để tua video · "
+            "nhấp đúp một dòng trong bảng để nghe thử clip",
             self,
         )
         self.hint.setObjectName("Muted")
@@ -62,7 +64,7 @@ class BottomPanel(QFrame):
         self.clip_table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.clip_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
         self.clip_table.setAlternatingRowColors(True)
-        self.clip_table.setMinimumHeight(130)
+        self.clip_table.setMinimumHeight(110)
         header = self.clip_table.horizontalHeader()
         header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
         header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
@@ -78,6 +80,7 @@ class BottomPanel(QFrame):
         self.timeline.clipSelected.connect(self._on_timeline_selected)
         self.timeline.selectionCleared.connect(self._on_timeline_cleared)
         self.timeline.seekRequested.connect(self.seekRequested.emit)
+        self.timeline.clipEdited.connect(self.clipEdited.emit)
 
     # ------------------------------------------------------------- internal
     def _row_of(self, clip_id: str) -> int:

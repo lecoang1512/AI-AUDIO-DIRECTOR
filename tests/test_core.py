@@ -279,6 +279,34 @@ class TimelineTests(unittest.TestCase):
         far = AudioClip(id="c3", track="A3", start=2.5, duration=1.0)
         self.assertEqual(timeline.overlaps_in_track(design, far), [])
 
+    def test_compute_drag_edit_move_and_trim(self):
+        # move: shifts the whole clip, clamped to [0, timeline - duration]
+        edit = timeline.compute_drag_edit("move", 2.0, 1.0, 0.0, 1.5, timeline_duration=20.0)
+        self.assertEqual(edit, {"start": 3.5, "duration": 1.0, "in_point": 0.0})
+        self.assertEqual(timeline.compute_drag_edit("move", 2.0, 1.0, 0.0, -10.0, 20.0)["start"], 0.0)
+        self.assertEqual(timeline.compute_drag_edit("move", 2.0, 1.0, 0.0, 30.0, 20.0)["start"], 19.0)
+        # trim right: shorten / extend the tail, never below MIN_CLIP_DURATION or timeline end
+        edit = timeline.compute_drag_edit("trim_r", 2.0, 1.0, 0.0, 2.0, timeline_duration=20.0)
+        self.assertEqual(edit, {"start": 2.0, "duration": 3.0, "in_point": 0.0})
+        self.assertAlmostEqual(timeline.compute_drag_edit("trim_r", 2.0, 1.0, 0.0, -5.0, 20.0)["duration"], timeline.MIN_CLIP_DURATION)
+        self.assertAlmostEqual(timeline.compute_drag_edit("trim_r", 19.5, 0.5, 0.0, 5.0, 20.0)["duration"], 0.5)
+        # trim left: cuts the head and advances in_point so the audio stays aligned
+        edit = timeline.compute_drag_edit("trim_l", 2.0, 4.0, 1.0, 1.0, timeline_duration=20.0)
+        self.assertEqual(edit, {"start": 3.0, "duration": 3.0, "in_point": 2.0})
+        # extending before the start of the source stops when in_point reaches 0
+        edit = timeline.compute_drag_edit("trim_l", 2.0, 4.0, 1.0, -5.0, timeline_duration=20.0)
+        self.assertEqual(edit, {"start": 1.0, "duration": 5.0, "in_point": 0.0})
+        # cannot trim the head past the tail
+        edit = timeline.compute_drag_edit("trim_l", 2.0, 1.0, 0.5, 100.0, timeline_duration=20.0)
+        self.assertAlmostEqual(edit["duration"], timeline.MIN_CLIP_DURATION)
+        self.assertAlmostEqual(edit["start"] + edit["duration"], 3.0)
+        # result feeds directly into apply_clip_changes
+        design = self._design()
+        clip = timeline.apply_clip_changes(design, "c1", timeline.compute_drag_edit("trim_l", 2.0, 1.0, 0.0, 0.4, 20.0), 20.0)
+        self.assertAlmostEqual(clip.start, 2.4)
+        self.assertAlmostEqual(clip.duration, 0.6)
+        self.assertAlmostEqual(clip.in_point, 0.4)
+
     def test_time_conversions(self):
         self.assertEqual(timeline.time_to_samples(1.5, 48000), 72000)
         self.assertEqual(timeline.time_to_frame(2.0, 24.0), 48)

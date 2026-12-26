@@ -17,6 +17,52 @@ from app.video import scene_detector
 from app.video.probe import VideoProbeError, probe_video
 
 
+class FrameReaderTests(unittest.TestCase):
+    """FrameReader is the Qt-free frame source of the in-app video preview."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmpdir = Path(cls.tmp.name)
+        cls.video = helpers.make_video(cls.tmpdir / "reader.mp4", scene_seconds=2.0, fps=12, width=320, height=180)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_seek_and_sequential_reads(self):
+        import numpy as np
+        from app.video.frame_reader import FrameReader
+
+        reader = FrameReader(self.video)
+        self.assertTrue(reader.open())
+        self.assertTrue(reader.is_open)
+        self.assertAlmostEqual(reader.fps, 12.0, delta=0.1)
+        self.assertGreater(reader.frame_count, 50)
+        self.assertAlmostEqual(reader.duration, 6.0, delta=0.3)
+
+        f0 = reader.frame_at_time(0.0)
+        self.assertIsNotNone(f0)
+        self.assertEqual(f0.shape, (180, 320, 3))
+        self.assertEqual(f0.dtype, np.uint8)
+        f2 = reader.frame_at_time(2.0)
+        self.assertIsNotNone(f2)
+        self.assertGreater(float(np.abs(f2.astype(np.int32) - f0.astype(np.int32)).mean()), 0.0)
+
+        # sequential playback returns new frames only when time advances
+        self.assertIsNotNone(reader.frame_for_time(2.2))
+        self.assertIsNone(reader.frame_for_time(2.2))
+        # going backwards re-seeks
+        self.assertIsNotNone(reader.frame_for_time(0.5))
+        # jumping far ahead still returns a frame (reads are bounded per call)
+        self.assertIsNotNone(reader.frame_for_time(5.5))
+
+        reader.close()
+        self.assertFalse(reader.is_open)
+        self.assertIsNone(reader.frame_at_time(1.0))
+        self.assertFalse(FrameReader(self.tmpdir / "missing.mp4").open())
+
+
 class VideoAnalysisTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

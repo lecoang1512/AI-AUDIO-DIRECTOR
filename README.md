@@ -22,6 +22,14 @@ cinematic layers and a Premiere-ready package.
 > (buttons/CLI stay English). Director mode, `approve`, regenerate and the other engine
 > features remain available through the CLI. Details: [CHANGELOG.md](CHANGELOG.md).
 
+> **v0.3.0 — first macOS GUI fixes.** The video preview now decodes frames with OpenCV
+> and plays the soundtrack as WAV (no Qt video decoding → no VideoToolbox log spam on
+> 4K H.264/HEVC). Timeline clips can be dragged (move) and trimmed/extended from their
+> edges for A1–A6. All previews (voice / clip / library asset) can be stopped with
+> **■ Dừng phát** or by clicking the same button again; the timeline playhead follows
+> preview playback and clicking the ruler seeks the preview. The properties panel is
+> fixed to the panel width (nothing cut off). Details: [CHANGELOG.md](CHANGELOG.md).
+
 ---
 
 ## Highlights

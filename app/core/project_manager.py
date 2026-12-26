@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from pathlib import Path
 from typing import Any, Optional
@@ -338,8 +339,36 @@ class ProjectManager:
         return {
             "path": str(out), "duration": len(audio) / float(sr),
             "loudness": loudness_mod.measure(audio, sr, with_true_peak=False), "report": report,
+            "processed": bool(processed),
             "label": "Enhanced voice" if processed else "Original dialogue",
         }
+
+    def preview_source_audio(self) -> Optional[str]:
+        """Return a cached WAV of the video's original audio for the in-app preview player.
+
+        The UI preview never lets Qt Multimedia decode the video: frames come from
+        OpenCV and sound comes from this plain WAV (48 kHz, 16-bit stereo), which is
+        rebuilt automatically when the video file changes.
+        """
+        video = self.project.video
+        if video is None or not video.has_audio or not video.path:
+            return None
+        video_path = Path(video.path)
+        if not video_path.is_file():
+            return None
+        folder = self._preview_dir() / "source_audio"
+        folder.mkdir(parents=True, exist_ok=True)
+        try:
+            stat = video_path.stat()
+            key = hashlib.sha1(f"{video_path}|{stat.st_size}|{int(stat.st_mtime)}".encode("utf-8")).hexdigest()[:16]
+        except OSError:
+            key = hashlib.sha1(str(video_path).encode("utf-8")).hexdigest()[:16]
+        out = folder / f"{key}.wav"
+        if out.is_file() and out.stat().st_size > 44:
+            return str(out)
+        if io.extract_audio_wav(video_path, out, ffmpeg=self.config.ffmpeg):
+            return str(out)
+        return None
 
     def render_preview_video(self, progress=None) -> dict:
         design = self.project.design
@@ -355,6 +384,7 @@ class ProjectManager:
         self.last_qc = qc
         info = {
             "path": str(wav_path), "audio_only": True, "duration": result.duration,
+            "audio_path": str(wav_path), "video_path": str(video.path),
             "loudness": result.loudness, "peaks": dsp.envelope_peaks(result.mix, 1000),
             "render_summary": result.summary(), "qc": qc, "qc_markdown": build_qc_report(qc),
         }

@@ -227,6 +227,33 @@ def wav_info(path: Path | str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Extracting a video's audio track for the in-app preview player
+# ---------------------------------------------------------------------------
+
+def extract_audio_wav(
+    video_path: Path | str,
+    out_path: Path | str,
+    ffmpeg: str = "ffmpeg",
+    sample_rate: int = 48000,
+    channels: int = 2,
+) -> bool:
+    """Extract the audio stream of *video_path* to a 16-bit PCM WAV file.
+
+    Returns True on success.  Used by the desktop preview player so that it only
+    ever plays a plain WAV (no video decoding through Qt Multimedia).
+    """
+    out_path = Path(out_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(video_path),
+        "-vn", "-ac", str(int(channels)), "-ar", str(int(sample_rate)),
+        "-c:a", "pcm_s16le", str(out_path),
+    ]
+    res = _run(cmd)
+    return res.returncode == 0 and out_path.is_file() and out_path.stat().st_size > 44
+
+
+# ---------------------------------------------------------------------------
 # Muxing preview video (video stream + rendered mix)
 # ---------------------------------------------------------------------------
 
