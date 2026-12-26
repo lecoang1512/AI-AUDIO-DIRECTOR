@@ -53,6 +53,7 @@ class ProjectManager:
         self.file_path: Optional[Path] = None
         self.dirty = False
         self._regen_counter = 0
+        self.last_qc: Optional[QCReport] = None
 
     # ------------------------------------------------------------- lifecycle
     @staticmethod
@@ -235,7 +236,9 @@ class ProjectManager:
         if self.project.design is None:
             return run_quality_control(self.project, None, self.config)
         result = render if render is not None else self.render(progress)
-        return run_quality_control(self.project, result, self.config)
+        report = run_quality_control(self.project, result, self.config)
+        self.last_qc = report
+        return report
 
     def build_report(self, render: Optional[mixer.RenderResult] = None, qc: Optional[QCReport] = None) -> str:
         return build_sound_design_report(self.project, render, qc, self.library)
@@ -266,6 +269,7 @@ class ProjectManager:
         qc_report = qc
         if qc_report is None and opts.run_qc:
             qc_report = run_quality_control(self.project, result, self.config)
+        self.last_qc = qc_report
         manifest = premiere_mod.export_package(
             self.project, result, out_dir, opts, qc_report, self.config, self.library, progress,
         )
@@ -340,10 +344,12 @@ class ProjectManager:
         stamp = int(time.time() * 1000)
         wav_path = out_dir / f"preview_{stamp}.wav"
         io.write_wav(wav_path, result.mix, result.sample_rate, 16)
+        qc = run_quality_control(self.project, result, self.config)
+        self.last_qc = qc
         info = {
             "path": str(wav_path), "audio_only": True, "duration": result.duration,
             "loudness": result.loudness, "peaks": dsp.envelope_peaks(result.mix, 1000),
-            "render_summary": result.summary(),
+            "render_summary": result.summary(), "qc": qc, "qc_markdown": build_qc_report(qc),
         }
         run_with_progress(progress, 96, "Muxing preview video…")
         mp4_path = out_dir / f"preview_{stamp}.mp4"
