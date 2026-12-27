@@ -116,6 +116,7 @@ class AppConfig:
     whisper_compute_type: str = "int8"
     update_repo: str = ""              # GitHub repo for in-app updates: "owner/AI-AUDIO-DIRECTOR"
     auto_check_updates: bool = True    # check GitHub Releases when the app starts
+    recent_projects: list[str] = field(default_factory=list)  # recently opened/saved .aadproj paths (start page)
     config_file: Optional[Path] = None
 
     def __post_init__(self) -> None:
@@ -164,6 +165,11 @@ class AppConfig:
         )
         cfg.update_repo = _env("AAD_UPDATE_REPO", str(local.get("update_repo", "") or "")).strip()
         cfg.auto_check_updates = _env_bool("AAD_AUTO_CHECK_UPDATES", local.get("auto_check_updates", True))
+        raw_recent = local.get("recent_projects")
+        if isinstance(raw_recent, (list, tuple)):
+            cfg.recent_projects = [str(p) for p in raw_recent if str(p).strip()]
+        else:  # missing or corrupt value should never block start-up
+            cfg.recent_projects = []
         if _env("AAD_LIBRARY_DB"):
             cfg.library_db = Path(_env("AAD_LIBRARY_DB")).expanduser()
 
@@ -205,6 +211,7 @@ class AppConfig:
             "whisper_compute_type": self.whisper_compute_type,
             "update_repo": self.update_repo,
             "auto_check_updates": bool(self.auto_check_updates),
+            "recent_projects": list(self.recent_projects or []),
             "vision": {
                 "provider": self.vision.provider,
                 "base_url": self.vision.base_url,

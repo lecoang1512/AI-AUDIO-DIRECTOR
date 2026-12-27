@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QProgressBar,
     QSplitter,
+    QStackedWidget,
     QStatusBar,
     QTextEdit,
     QToolBar,
@@ -40,6 +41,7 @@ from app.core.config import AppConfig
 from app.core.labels_vi import emotion_vi, env_vi
 from app.core.models import find_clip, find_track
 from app.core.project_manager import ProjectError, ProjectManager
+from app.core.recent import collect_projects, remember_project
 from app.core.util import format_clock, safe_filename
 from app.timeline import engine as timeline_engine
 from app.ui.dialogs.export_dialog import ExportDialog
@@ -49,6 +51,7 @@ from app.ui.panels.bottom_panel import BottomPanel
 from app.ui.panels.center_panel import CenterPanel
 from app.ui.panels.left_panel import LeftPanel
 from app.ui.panels.right_panel import RightPanel
+from app.ui.start_page import StartPage
 from app.ui.widgets.audio_preview import AudioPreview
 from app.ui.widgets.workers import TaskWorker
 from app.version import APP_NAME, PROJECT_FILE_EXTENSION, __version__
@@ -107,6 +110,8 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.installEventFilter(self)
+        # Bắt đầu ở trang chọn dự án (phải tạo mới / mở dự án mới vào màn hình chỉnh sửa)
+        self._show_start_page()
         # Kiểm tra cập nhật trên GitHub sau khi cửa sổ hiện ra (không chặn khởi động)
         QTimer.singleShot(2500, self._startup_update_check)
 
@@ -122,6 +127,7 @@ class MainWindow(QMainWindow):
         return action
 
     def _build_actions(self) -> None:
+        self.act_home = self._make_action("Trang dự án", self._on_home, None, "Quay lại trang chọn / tạo dự án (Start page)")
         self.act_new = self._make_action("New Project", self._on_new, "Ctrl+N", "Start an empty project")
         self.act_open = self._make_action("Open Project…", self._on_open, "Ctrl+O", "Open a .aadproj project file")
         self.act_save = self._make_action("Save Project", self._on_save, "Ctrl+S", "Save the project")
@@ -146,6 +152,8 @@ class MainWindow(QMainWindow):
     def _build_menu(self) -> None:
         bar = self.menuBar()
         file_menu = bar.addMenu("&File")
+        file_menu.addAction(self.act_home)
+        file_menu.addSeparator()
         for action in (self.act_new, self.act_open, self.act_save, self.act_save_as):
             file_menu.addAction(action)
         file_menu.addSeparator()
@@ -171,6 +179,9 @@ class MainWindow(QMainWindow):
         toolbar.setMovable(False)
         toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         self.addToolBar(toolbar)
+        self.toolbar = toolbar
+        toolbar.addAction(self.act_home)
+        toolbar.addSeparator()
         for action in (self.act_new, self.act_open, self.act_save):
             toolbar.addAction(action)
         toolbar.addSeparator()
@@ -184,8 +195,18 @@ class MainWindow(QMainWindow):
         toolbar.addAction(self.act_settings)
 
     def _build_layout(self) -> None:
-        central = QWidget(self)
-        self.setCentralWidget(central)
+        self._stack = QStackedWidget(self)
+        self.setCentralWidget(self._stack)
+
+        # Trang mở đầu: chọn dự án đã lưu hoặc tạo dự án mới rồi mới vào phần chỉnh sửa
+        self.start_page = StartPage(self._stack)
+        self.start_page.newProjectRequested.connect(self._on_new)
+        self.start_page.openProjectRequested.connect(self.open_project_file)
+        self.start_page.browseRequested.connect(self._on_open)
+        self._stack.addWidget(self.start_page)
+
+        central = QWidget(self._stack)
+        self._editor_page = central
         outer = QVBoxLayout(central)
         outer.setContentsMargins(8, 8, 8, 8)
 
@@ -224,6 +245,7 @@ class MainWindow(QMainWindow):
         self.provider_label = QLabel("", self)
         self.provider_label.setObjectName("Muted")
         status.addPermanentWidget(self.provider_label)
+        self._stack.addWidget(central)
 
     def _connect_signals(self) -> None:
         # left panel
@@ -550,6 +572,44 @@ class MainWindow(QMainWindow):
             return bool(self._on_save())
         return choice == QMessageBox.StandardButton.Discard
 
+    # ------------------------------------------------------------ start page
+    def _remember_project(self, path: str | Path) -> None:
+        """Ghi nhớ dự án vừa lưu/mở để hiện ở trang mở đầu (recent projects)."""
+        try:
+            self.config.recent_projects = remember_project(getattr(self.config, "recent_projects", []), path)
+            self.config.save_local()
+        except Exception:  # noqa: BLE001 - never fail a save because of the recent list
+            logger.debug("Could not update recent projects", exc_info=True)
+
+    def _show_start_page(self) -> None:
+        try:
+            self.center.preview.stop()
+            self.audio_preview.stop()
+            self._audio_preview_tag = ()
+        except Exception:  # noqa: BLE001
+            pass
+        entries = collect_projects(
+            getattr(self.config, "recent_projects", []),
+            self.config.projects_dir,
+            PROJECT_FILE_EXTENSION,
+        )
+        self.start_page.set_projects(entries)
+        self._stack.setCurrentWidget(self.start_page)
+        if hasattr(self, "toolbar"):
+            self.toolbar.setVisible(False)
+        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self._set_status("Chọn một dự án đã lưu hoặc bấm “Dự án mới” để bắt đầu.")
+
+    def _enter_editor(self) -> None:
+        self._stack.setCurrentWidget(self._editor_page)
+        if hasattr(self, "toolbar"):
+            self.toolbar.setVisible(True)
+
+    def _on_home(self) -> None:
+        if not self._confirm_discard():
+            return
+        self._show_start_page()
+
     def _on_new(self) -> None:
         if not self._confirm_discard():
             return
@@ -560,6 +620,7 @@ class MainWindow(QMainWindow):
         self.center.preview.clear()
         self.bottom.set_playhead(0.0)
         self._refresh_all()
+        self._enter_editor()
         self._set_status("Đã tạo project mới. Bấm Import Video (Ctrl+I) để bắt đầu.")
 
     def _on_open(self) -> None:
@@ -582,6 +643,8 @@ class MainWindow(QMainWindow):
         self._load_original_video()
         self.bottom.set_playhead(0.0)
         self._refresh_all()
+        self._enter_editor()
+        self._remember_project(path)
         self._set_status(f"Đã mở project: {Path(path).name}")
 
     def _on_save(self) -> bool:
@@ -593,6 +656,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, str(exc))
             return False
         self._update_title()
+        self._remember_project(path)
         self._set_status(f"Đã lưu project: {path}")
         return True
 
@@ -609,6 +673,7 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, str(exc))
             return False
         self._update_title()
+        self._remember_project(saved)
         self._set_status(f"Đã lưu project: {saved}")
         return True
 
@@ -987,7 +1052,11 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
             return
         default_dir = str(self.manager.file_path.parent / "exports") if self.manager.file_path else str(self.config.projects_dir)
-        dialog = ExportDialog(default_dir, self)
+        video = self.manager.project.video
+        dialog = ExportDialog(
+            default_dir, self,
+            duration_seconds=float(video.duration or 0.0) if video is not None else 0.0,
+        )
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
         out_dir = dialog.selected_dir()
@@ -1007,12 +1076,21 @@ class MainWindow(QMainWindow):
         self._refresh_reports()
         qc_status = (manifest.qc or {}).get("status", "not run")
         package_dir = manifest.package_dir
+        video_info = (manifest.counts or {}).get("final_video") or {}
+        video_line = ""
+        if video_info:
+            size_mb = float(video_info.get("size_bytes") or 0) / (1024 * 1024)
+            video_line = (
+                f"\nVideo hoàn chỉnh: Final_Video/ · {video_info.get('resolution', '')} · "
+                f"{video_info.get('bitrate_mbps', '')} Mbps · {size_mb:.1f} MB"
+            )
         box = QMessageBox(self)
         box.setWindowTitle("Export complete")
         box.setIcon(QMessageBox.Icon.Information)
         box.setText(
             f"Đã xuất gói Premiere-ready:\n{package_dir}\n\n"
             f"Số file: {len(manifest.files)} · QC: {qc_status}"
+            + video_line
             + (f"\nFile zip: {manifest.zip_path}" if manifest.zip_path else "")
         )
         open_btn = box.addButton("Open Folder", QMessageBox.ButtonRole.ActionRole)

@@ -17,6 +17,15 @@ editing, regeneration and the export outputs.
 > body to move it, drag its left/right edge to shorten/extend it (A1–A6); the video
 > preview shows OpenCV-decoded frames with WAV audio (OpenCV + Qt audio only); every
 > preview can be stopped (■ Dừng phát); the properties panel fits its width.
+>
+> **UI note (v0.4.7):** the app opens on a **start page** listing saved/recent
+> projects (recent ones first, then the other `.aadproj` files in
+> `~/.ai_audio_director/projects`). Click **＋ Dự án mới** or open a project
+> (double-click / **Mở dự án đã chọn** / **Mở dự án khác…**) to enter the editor;
+> the **Trang dự án** toolbar button returns to the start page (it asks to save
+> unsaved changes). In **Export Package…** you can tick “Xuất luôn video hoàn
+> chỉnh”, choose 480p / 720p / 1080p / 1440p / 2160p (4K) and drag the bitrate
+> slider from 10 to 80 Mbps.
 
 ## 1. Desktop application
 
@@ -51,9 +60,14 @@ Start: `python -m app.main` (optionally pass a `.aadproj` file to open it).
    preview MP4 (original video + mixed audio, AAC), plays it in the preview,
    fills the waveform strip and switches the Report tab to the QC report.
 5. **Export Package…** (`Ctrl+E`). Choose the output folder and what to
-   include (stems, copied assets, Premiere XML, reports, zip, QC). A new
-   `<project>_Premiere_Package` folder is always created; existing packages are
-   never overwritten.
+   include (stems, copied assets, Premiere XML, reports, zip, QC). Tick
+   **“Xuất luôn video hoàn chỉnh”** to also encode the final MP4 (original
+   picture + mastered mix): pick a resolution (480p / 720p / 1080p / 1440p /
+   2160p 4K) and drag the bitrate slider (10–80 Mbps, default 1080p · 12 Mbps);
+   the dialog shows the estimated file size. The result is written to
+   `Final_Video/<name>_<res>_<N>Mbps.mp4` (H.264 + AAC 320 kbps, 48 kHz).
+   A new `<project>_Premiere_Package` folder is always created; existing
+   packages are never overwritten.
 
 ### Timeline controls
 
@@ -208,6 +222,8 @@ high-pass frequency.
 | `<out>/<name>_Premiere_Package/` | Export package (see `docs/PREMIERE_EXPORT.md`). |
 
 The export package contains: `Final_Mix/<name>_final_mix.wav`,
+`Final_Video/<name>_<res>_<N>Mbps.mp4` (only when “Xuất luôn video hoàn chỉnh”
+is ticked; otherwise the folder is empty),
 `Stems/A1_dialogue_raw.wav`, `A2_voice_processed.wav`, `A3_music.wav`,
 `A4_sfx.wav`, `A5_ambient.wav`, `A6_cinematic.wav` (when present),
 `Dialogue_active_mix.wav`, `Assets/…`, `Timeline/<name>_premiere_timeline.xml`,

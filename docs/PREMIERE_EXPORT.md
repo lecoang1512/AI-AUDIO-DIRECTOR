@@ -9,6 +9,7 @@ optionally, a `.zip` archive.
 | Path | Description |
 |---|---|
 | `Final_Mix/<name>_final_mix.wav` | Mastered stereo mix, 48 kHz / 24-bit PCM (bit depth configurable 16/24/32). |
+| `Final_Video/<name>_<res>_<N>Mbps.mp4` | Optional final video (UI option “Xuất luôn video hoàn chỉnh”): original picture re-encoded to 480p/720p/1080p/1440p/2160p with the selected 10–80 Mbps H.264 bitrate, plus the mastered mix as AAC 320 kbps 48 kHz stereo. The folder is empty when the option is off. |
 | `Stems/A1_dialogue_raw.wav` | Original camera audio (dialogue bus when voice enhancement is off; reference otherwise). |
 | `Stems/A2_voice_processed.wav` | Voice-enhanced dialogue bus (when voice enhancement is on). |
 | `Stems/A3_music.wav`, `A4_sfx.wav`, `A5_ambient.wav`, `A6_cinematic.wav` | Per-track stems (only tracks with content). |

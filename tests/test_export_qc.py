@@ -21,6 +21,7 @@ from app.engines import sound_designer
 from app.engines.quality_control import QCReport, run_quality_control
 from app.exporters import premiere
 from app.exporters import report as report_mod
+from app.exporters import video_export
 
 
 class ExportQCTests(unittest.TestCase):
@@ -185,6 +186,71 @@ class ExportQCTests(unittest.TestCase):
             )
             self.assertNotEqual(manifest2.package_dir, manifest.package_dir)
             self.assertTrue(Path(manifest2.package_dir).name.endswith("_2"))
+
+    def test_video_export_helpers(self):
+        self.assertEqual(video_export.normalize_resolution("1080p"), "1080p")
+        self.assertEqual(video_export.normalize_resolution("2160"), "2160p")
+        self.assertEqual(video_export.normalize_resolution("480"), "480p")
+        self.assertEqual(video_export.normalize_resolution("bogus"), video_export.DEFAULT_RESOLUTION)
+        self.assertEqual(list(video_export.VIDEO_RESOLUTIONS), ["480p", "720p", "1080p", "1440p", "2160p"])
+        self.assertEqual(video_export.clamp_bitrate(2), 10.0)
+        self.assertEqual(video_export.clamp_bitrate(500), 80.0)
+        self.assertEqual(video_export.clamp_bitrate("abc"), video_export.DEFAULT_BITRATE_MBPS)
+        self.assertAlmostEqual(video_export.estimate_size_mb(60, 20), 60 * 20.32 / 8, places=3)
+        self.assertEqual(video_export.video_export_filename("My Film", "720p", 25), "My Film_720p_25Mbps.mp4")
+        self.assertEqual(video_export.video_export_filename("My Film", "2160", 80), "My Film_2160p_80Mbps.mp4")
+        with self.assertRaises(video_export.VideoExportError):
+            video_export.export_final_video(self.tmpdir / "nope.mp4", self.tmpdir / "nope.wav", self.tmpdir / "out.mp4")
+
+    def test_export_package_with_final_video(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            options = premiere.ExportOptions(
+                include_stems=False, include_assets=False, include_premiere_xml=False,
+                include_reports=True, include_zip=False, run_qc=False,
+                export_video=True, video_resolution="480p", video_bitrate_mbps=10,
+            )
+            manifest = premiere.export_package(self.project, self.render, out, options, None, self.cfg, self.lib)
+            package = Path(manifest.package_dir)
+            videos = sorted((package / "Final_Video").glob("*.mp4"))
+            self.assertEqual(len(videos), 1, [v.name for v in videos])
+            self.assertIn("480p", videos[0].name)
+            self.assertIn("10Mbps", videos[0].name)
+            info = io.probe_media(videos[0], self.cfg.ffprobe)
+            vstream = next(s for s in info["streams"] if s["codec_type"] == "video")
+            astream = next(s for s in info["streams"] if s["codec_type"] == "audio")
+            self.assertEqual(int(vstream["height"]), 480)
+            self.assertEqual(int(vstream["width"]) % 2, 0)
+            self.assertEqual(vstream["codec_name"], "h264")
+            self.assertEqual(vstream["pix_fmt"], "yuv420p")
+            self.assertEqual(astream["codec_name"], "aac")
+            self.assertEqual(int(astream["sample_rate"]), 48000)
+            self.assertEqual(int(astream["channels"]), 2)
+            self.assertAlmostEqual(float(info["format"]["duration"]), self.project.video.duration, delta=0.4)
+            self.assertEqual(manifest.counts["final_video"]["resolution"], "480p")
+            self.assertEqual(manifest.counts["final_video"]["bitrate_mbps"], 10.0)
+            self.assertEqual(manifest.counts["final_video"]["height"], 480)
+            self.assertGreater(manifest.counts["final_video"]["size_bytes"], 0)
+            self.assertTrue(any(f["role"] == "final_video" and f["path"].startswith("Final_Video/") for f in manifest.files))
+            manifest_data = json.loads((package / "export_manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest_data["counts"]["final_video"]["resolution"], "480p")
+            readme = (package / "README_EXPORT.md").read_text(encoding="utf-8")
+            self.assertIn("Final_Video/", readme)
+            self.assertIn("480p", readme)
+
+    def test_export_package_without_video_has_empty_final_video_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            options = premiere.ExportOptions(
+                include_stems=False, include_assets=False, include_premiere_xml=False,
+                include_reports=False, include_zip=False, run_qc=False,
+            )
+            manifest = premiere.export_package(self.project, self.render, out, options, None, self.cfg, self.lib)
+            package = Path(manifest.package_dir)
+            self.assertEqual(list((package / "Final_Video").glob("*")), [])
+            self.assertNotIn("final_video", manifest.counts)
+            readme = (package / "README_EXPORT.md").read_text(encoding="utf-8")
+            self.assertNotIn("Final_Video/", readme)
 
     def test_xml_builder_escapes_and_rates(self):
         project = copy.deepcopy(self.project)

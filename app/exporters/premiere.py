@@ -42,6 +42,7 @@ from app.core.models import (
 )
 from app.core.util import now_iso, run_with_progress, safe_filename
 from app.exporters import report as report_mod
+from app.exporters import video_export
 from app.version import APP_NAME, __version__
 
 STEM_FILENAMES = {
@@ -63,6 +64,9 @@ class ExportOptions:
     include_zip: bool = False
     run_qc: bool = True
     bit_depth: Optional[int] = None
+    export_video: bool = False          # also encode the final video (original picture + mastered mix)
+    video_resolution: str = "1080p"     # 480p | 720p | 1080p | 1440p | 2160p (4K)
+    video_bitrate_mbps: float = 12.0    # 10–80 Mbps
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -233,6 +237,13 @@ def _unique_dir(base: Path) -> Path:
 
 def _export_readme(project: Project, manifest: ExportManifest) -> str:
     counts = manifest.counts
+    video_info = counts.get("final_video") or {}
+    video_row = ""
+    if video_info:
+        video_row = (
+            f"| `Final_Video/` | Final video with the mastered mix: {video_info.get('resolution', '')}, "
+            f"{video_info.get('bitrate_mbps', '')} Mbps (H.264 + AAC, MP4) |\n"
+        )
     return f"""# Premiere Export Package — {project.name}
 
 Generated {manifest.created_at} by {APP_NAME} v{manifest.app_version}.
@@ -242,7 +253,7 @@ Generated {manifest.created_at} by {APP_NAME} v{manifest.app_version}.
 | Folder / file | What it is |
 |---|---|
 | `Final_Mix/` | Mastered stereo mix ({manifest.loudness.get('final_mix', {}).get('integrated_lufs', 'n/a')} LUFS, true peak {manifest.loudness.get('final_mix', {}).get('true_peak_db', 'n/a')} dBTP) |
-| `Stems/` | {counts.get('stems', 0)} sample-aligned stems: dialogue (raw + voice-processed), music, SFX, ambient, cinematic. Stems include clip gain, fades, automation and ducking (post-fader) but not mastering gain/limiter. |
+{video_row}| `Stems/` | {counts.get('stems', 0)} sample-aligned stems: dialogue (raw + voice-processed), music, SFX, ambient, cinematic. Stems include clip gain, fades, automation and ducking (post-fader) but not mastering gain/limiter. |
 | `Assets/` | {counts.get('assets_copied', 0)} copied source audio assets (your originals are untouched) |
 | `Timeline/` | `*_premiere_timeline.xml` — FCP7 XML (xmeml v4) sequence referencing the original video plus all stems aligned at 00:00:00:00 |
 | `Automation/` | Informational volume automation CSV per track and `ducking_settings.json` |
@@ -286,7 +297,7 @@ def export_package(
     out_dir.mkdir(parents=True, exist_ok=True)
     project_name = safe_filename(project.name, "project")
     package = _unique_dir(out_dir / f"{project_name}_Premiere_Package")
-    for sub in ("Final_Mix", "Stems", "Assets", "Timeline", "Automation", "Reports"):
+    for sub in ("Final_Mix", "Final_Video", "Stems", "Assets", "Timeline", "Automation", "Reports"):
         (package / sub).mkdir(parents=True, exist_ok=True)
 
     manifest = ExportManifest(package_dir=str(package), created_at=now_iso(), app_version=__version__)
@@ -308,6 +319,27 @@ def export_package(
             "limiter_iterations": render.limiter_iterations,
         },
     }
+
+    # 1b) final video (optional): original picture + mastered mix ------------
+    if options.export_video:
+        video = project.video
+        if video is None or not video.path or not Path(video.path).is_file():
+            raise video_export.VideoExportError("Không tìm thấy video gốc để xuất video hoàn chỉnh.")
+        res = video_export.normalize_resolution(options.video_resolution)
+        mbps = video_export.clamp_bitrate(options.video_bitrate_mbps)
+        out_video = package / "Final_Video" / video_export.video_export_filename(project_name, res, mbps)
+        info = video_export.export_final_video(
+            video.path, final_path, out_video,
+            resolution=res, bitrate_mbps=mbps,
+            ffmpeg=getattr(config, "ffmpeg", "ffmpeg") if config is not None else "ffmpeg",
+            duration=render.duration,
+            progress=progress, progress_range=(10, 18),
+        )
+        manifest.add(Path(info["path"]), "final_video", package)
+        manifest.counts["final_video"] = {
+            "resolution": info["resolution"], "bitrate_mbps": info["bitrate_mbps"],
+            "height": info["height"], "size_bytes": info["size_bytes"],
+        }
 
     # 2) stems --------------------------------------------------------------
     stem_entries: list[dict] = []

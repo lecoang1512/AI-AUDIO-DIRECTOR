@@ -15,6 +15,7 @@ from app.ai.client import AIProviderError, OpenAICompatibleClient, parse_json_lo
 from app.audio import taxonomy
 from app.core.cache import CacheManager
 from app.core.config import AppConfig, ProviderSettings, mask_secret
+from app.core.recent import collect_projects, project_summary, remember_project
 from app.core.models import (
     AnalysisResult,
     AudioClip,
@@ -435,6 +436,79 @@ class AIHelperTests(unittest.TestCase):
             analyzer._apply_llm_pass(FakeClient(), result)
             self.assertEqual(FakeClient.calls, 1)
 
+
+class RecentProjectsTests(unittest.TestCase):
+    def _write_project(self, folder: Path, filename: str, name: str = "", video: str = "", mtime: float | None = None) -> Path:
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / filename
+        payload = {"name": name, "video": {"path": video}}
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        if mtime is not None:
+            os.utime(path, (mtime, mtime))
+        return path
+
+    def test_remember_project_dedups_and_limits(self):
+        paths = [f"/tmp/p{i}.aadproj" for i in range(5)]
+        recent: list[str] = []
+        for item in paths:
+            recent = remember_project(recent, item, limit=3)
+        self.assertEqual(recent, [paths[4], paths[3], paths[2]])
+        # re-opening an existing entry moves it to the front without duplicating
+        recent = remember_project(recent, paths[3], limit=3)
+        self.assertEqual(recent, [paths[3], paths[4], paths[2]])
+        self.assertEqual(len(recent), 3)
+        self.assertEqual(remember_project(None, paths[0], limit=3), [str(Path(paths[0]).resolve())])
+
+    def test_project_summary_and_collect_order(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            projects_dir = root / "projects"
+            p1 = self._write_project(projects_dir, "one.aadproj", name="Phim Một", video="/videos/mot.mp4", mtime=1_700_000_000)
+            p2 = self._write_project(projects_dir, "two.aadproj", name="", video="", mtime=1_700_100_000)
+            p3 = self._write_project(projects_dir, "three.aadproj", name="Phim Ba", video="/videos/ba.mp4", mtime=1_700_200_000)
+            outside = self._write_project(root / "elsewhere", "outside.aadproj", name="Ngoài", mtime=1_700_300_000)
+            broken = projects_dir / "broken.aadproj"
+            broken.write_text("{not json", encoding="utf-8")
+            os.utime(broken, (1_600_000_000, 1_600_000_000))
+
+            summary = project_summary(p1)
+            self.assertEqual(summary["name"], "Phim Một")
+            self.assertEqual(summary["video"], "mot.mp4")
+            self.assertEqual(summary["path"], str(p1.resolve()))
+            self.assertRegex(summary["modified"], r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}$")
+            self.assertEqual(project_summary(p2)["name"], "two")  # falls back to the file stem
+            self.assertEqual(project_summary(p2)["video"], "")
+            self.assertIsNone(project_summary(root / "missing.aadproj"))
+            self.assertEqual(project_summary(broken)["name"], "broken")  # unreadable JSON still listed
+
+            entries = collect_projects([str(outside), str(p1), str(root / "gone.aadproj"), str(outside)], projects_dir, "aadproj")
+            names = [e["name"] for e in entries]
+            self.assertEqual(names[:2], ["Ngoài", "Phim Một"])  # recent order preserved, duplicates/missing skipped
+            self.assertTrue(entries[0]["recent"])
+            self.assertTrue(entries[1]["recent"])
+            rest = entries[2:]
+            self.assertTrue(all(not e["recent"] for e in rest))
+            self.assertEqual(names[2:], ["Phim Ba", "two", "broken"])  # remaining saved projects newest first
+            self.assertEqual(len(collect_projects([str(outside)], projects_dir, "aadproj", limit=2)), 2)
+
+    def test_recent_projects_persist_in_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / "home"
+            project_path = Path(tmp) / "p.aadproj"
+            project_path.write_text("{}", encoding="utf-8")
+            cfg = AppConfig(home_dir=home)
+            cfg.recent_projects = remember_project(cfg.recent_projects, project_path)
+            cfg.save_local()
+            with mock.patch.dict(os.environ, {"AAD_HOME": str(home)}):
+                loaded = AppConfig.load(load_dotenv_files=False)
+            self.assertEqual(loaded.recent_projects, [str(project_path.resolve())])
+            # a corrupt value in config.json must not crash loading
+            data = json.loads((home / "config.json").read_text(encoding="utf-8"))
+            data["recent_projects"] = "not-a-list"
+            (home / "config.json").write_text(json.dumps(data), encoding="utf-8")
+            with mock.patch.dict(os.environ, {"AAD_HOME": str(home)}):
+                loaded2 = AppConfig.load(load_dotenv_files=False)
+            self.assertEqual(loaded2.recent_projects, [])
 
 if __name__ == "__main__":
     unittest.main()

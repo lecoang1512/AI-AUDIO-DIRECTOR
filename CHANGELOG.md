@@ -4,6 +4,38 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.7] - 2026-12-27
+
+### Added — xuất video hoàn chỉnh (480p–4K, 10–80 Mbps) + trang mở đầu với dự án đã lưu
+
+- **Xuất luôn video hoàn chỉnh trong hộp thoại Export** (`Ctrl+E`): tick ô
+  “Xuất luôn video hoàn chỉnh (video gốc + bản mix cuối → MP4 H.264/AAC)”, chọn
+  **độ phân giải** 480p / 720p / 1080p / 1440p (2K) / 2160p (4K) và kéo **thanh
+  trượt bitrate 10–80 Mbps** (mặc định 1080p · 12 Mbps). Hộp thoại hiện dung lượng
+  ước tính theo độ dài video. File được ghi vào
+  `Final_Video/<tên dự án>_<độ phân giải>_<bitrate>Mbps.mp4` trong gói xuất, kèm
+  dòng mô tả trong `README_EXPORT.md` và `export_manifest.json`
+  (`counts.final_video`). Hình lấy từ video gốc (scale lanczos, giữ tỉ lệ, chiều
+  rộng làm tròn số chẵn, `libx264 -preset medium`, `-b:v`/`-maxrate` = bitrate đã
+  chọn, `yuv420p`, `+faststart`), tiếng là bản mix cuối đã mastering (AAC 320 kbps,
+  48 kHz, stereo). Mã hoá chạy bằng `ffmpeg` bên ngoài (như mọi bước khác của app).
+- **Trang mở đầu (Start page) trước khi vào editor**: app mở ra danh sách **dự án
+  đã lưu** (các dự án mở/lưu gần đây — lưu trong `config.json` → `recent_projects`
+  — trước, sau đó là các file `.aadproj` khác trong `~/.ai_audio_director/projects`,
+  kèm tên video, thời điểm sửa). Nút **“＋ Dự án mới”** và **“Mở dự án khác…”**;
+  nhấp đúp một dự án (hoặc chọn rồi bấm **“Mở dự án đã chọn”** / Enter) để mở.
+  Phải tạo dự án mới hoặc mở dự án cũ thì mới vào phần edit. Nút **“Trang dự án”**
+  trên thanh công cụ / menu File để quay lại trang mở đầu (hỏi lưu nếu có thay đổi
+  chưa lưu). Dự án được ghi nhớ mỗi lần Lưu / Lưu thành / Mở.
+- Module mới: `app/exporters/video_export.py` (chuẩn hoá độ phân giải, kẹp bitrate
+  10–80, ước lượng dung lượng, đặt tên file, gọi ffmpeg), `app/core/recent.py`
+  (tóm tắt dự án, gom danh sách, ghi nhớ dự án gần đây), `app/ui/start_page.py`
+  (giao diện trang mở đầu).
+- Kiểm thử: +6 test (3 test xuất video thật bằng ffmpeg: helper, gói xuất có
+  `Final_Video/*.mp4` kiểm bằng ffprobe đúng 480p / H.264 / AAC 48 kHz stereo /
+  thời lượng, gói không chọn video thì `Final_Video/` rỗng; 3 test recent projects:
+  ghi nhớ/khử trùng lặp, thứ tự danh sách, lưu vào config) → tổng **116 test**.
+
 ## [0.4.6] - 2026-12-27
 
 ### Added / Changed — nghe rõ từng dòng A1–A6, tự render bản mix, so sánh giọng gốc / đã xử lý
