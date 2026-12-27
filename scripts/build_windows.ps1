@@ -46,3 +46,13 @@ Write-Host ""
 Write-Host "Xong: $exe"
 Write-Host "File để chia sẻ / upload: $zip"
 Write-Host "FFmpeg vẫn cần cài riêng (winget install Gyan.FFmpeg); nếu app không thấy, đặt đường dẫn trong Settings → Paths & Data."
+
+$installerScript = Join-Path $PSScriptRoot "build_windows_installer.ps1"
+if (Test-Path $installerScript) {
+    Write-Host ""
+    Write-Host "--- Bộ cài .exe (Inno Setup) ---"
+    & $installerScript
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "(Bỏ qua bộ cài .exe — cài Inno Setup 6 rồi chạy lại: winget install JRSoftware.InnoSetup)"
+    }
+}

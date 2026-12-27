@@ -4,6 +4,33 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.2] - 2026-12-27
+
+### Added — Windows installer (.exe) + easier macOS launch
+
+- **Windows installer** built with **Inno Setup 6** (`packaging/windows_installer.iss`,
+  `scripts/build_windows_installer.ps1`): per-user install (no UAC prompt) to
+  `%LOCALAPPDATA%\Programs\AI Audio Director`, Start-Menu shortcut, optional desktop
+  shortcut, uninstaller, launches the app at the end. Output:
+  `dist\AI-Audio-Director-Setup-<version>.exe`. `scripts/build_windows.ps1` calls it
+  automatically when Inno Setup is installed, and the GitHub **Release** workflow
+  installs Inno Setup on the `windows-latest` runner and attaches
+  `AI-Audio-Director-Setup-<X.Y.Z>.exe` to every release (the portable
+  `AI-Audio-Director-Windows.zip` is still published). If the installer build fails
+  the portable zip still ships.
+- **`scripts/run_macos.command`**: double-click in Finder to start the source
+  installation (`python -m app.main` inside `.venv`) — the copy that can
+  self-update from GitHub Releases.
+- **Docs**: `docs/BUILD.md` — step-by-step "Cài trên macOS" guide (run from source,
+  or build the `.app`), Windows installer instructions, updated asset table.
+
+### Not verified in the development sandbox
+
+- Inno Setup compilation and the PowerShell installer script run for the first time
+  on the GitHub `windows-latest` runner (no Windows / PowerShell / Inno Setup in
+  the sandbox). The workflow YAML and the `.command` script were syntax-checked;
+  104 automated tests still pass.
+
 ## [0.4.1] - 2026-12-27
 
 ### Fixed — release no longer blocked when the macOS CI runner is unavailable

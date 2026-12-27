@@ -26,19 +26,22 @@ Everything here is plain Python + PyInstaller — no paid services.
    ```
 
    Pushing the tag starts the **Release** workflow (`.github/workflows/release.yml`):
-   tests → Windows build (required) + macOS build (optional) → GitHub Release:
+   tests → Windows build (required, incl. the Inno Setup installer) + macOS build
+   (optional) → GitHub Release:
 
    | Asset | Purpose |
    |---|---|
    | `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip` | source archive — used by the in-app updater (always published) |
-   | `AI-Audio-Director-Windows.zip` | Windows one-folder build — unzip, run `AI Audio Director.exe` (always published) |
+   | `AI-Audio-Director-Setup-<X.Y.Z>.exe` | Windows installer (Inno Setup) — double-click to install (always published) |
+   | `AI-Audio-Director-Windows.zip` | Windows portable one-folder build — unzip, run `AI Audio Director.exe` (always published) |
    | `AI-Audio-Director-macOS.zip` | macOS `AI Audio Director.app` bundle — attached only when the GitHub-hosted macOS runner was available |
 
    The **Publish GitHub Release** job depends only on the Windows build: if the
    macOS job is queued/fails (GitHub's arm64 macOS runners often have long queues),
-   the release with the source zip + Windows zip is still published. Build the
-   macOS `.app` locally with `bash scripts/build_macos.sh` (section 2) — the source
-   installation on your Mac still uses the published `source.zip` to auto-update.
+   the release with the source zip + Windows installer/zip is still published. Build
+   the macOS `.app` locally with `bash scripts/build_macos.sh` (section 3) — the
+   source installation on your Mac still uses the published `source.zip` to
+   auto-update.
 
    Watch the run under the repository's **Actions** tab; the result appears under
    **Releases**.
@@ -54,13 +57,72 @@ Everything here is plain Python + PyInstaller — no paid services.
 
 ---
 
-## 2. Build locally on macOS
+## 2. Install on macOS — run from source (recommended)
+
+This is the installation that **updates itself** from GitHub Releases (section 5).
+
+Requirements: macOS 12+ (Apple Silicon or Intel), Homebrew, `python@3.12`, `ffmpeg`.
+
+1. Install the prerequisites (once; skip what is already installed):
+
+   ```bash
+   brew install python@3.12 ffmpeg
+   ```
+
+   Check: `/opt/homebrew/bin/python3.12 --version` → `Python 3.12.x` and
+   `ffmpeg -version` prints a version.
+
+2. Get the project folder (skip if `~/Documents/AI-AUDIO-DIRECTOR` already exists):
+
+   ```bash
+   cd ~/Documents
+   git clone https://github.com/lecoang1512/AI-AUDIO-DIRECTOR.git
+   cd AI-AUDIO-DIRECTOR
+   ```
+
+3. Create the virtual environment and install dependencies (once, takes a few
+   minutes, needs internet):
+
+   ```bash
+   cd /Users/levanquang/Documents/AI-AUDIO-DIRECTOR
+   /opt/homebrew/bin/python3.12 -m venv .venv
+   source .venv/bin/activate
+   python -m pip install --upgrade pip
+   pip install -r requirements.txt
+   ```
+
+4. Run the app:
+
+   ```bash
+   cd /Users/levanquang/Documents/AI-AUDIO-DIRECTOR
+   .venv/bin/python -m app.main
+   ```
+
+   Or double-click `scripts/run_macos.command` in Finder — it runs the same
+   command inside `.venv`. (First time after copying from a zip, if Finder says it
+   cannot be opened: `chmod +x scripts/run_macos.command`.)
+
+5. First-run settings — **Settings → Paths & Data**:
+   - `ffmpeg` → `/opt/homebrew/bin/ffmpeg`, `ffprobe` → `/opt/homebrew/bin/ffprobe`
+     (needed when the app is started from Finder)
+   - **GitHub repo** → `lecoang1512/AI-AUDIO-DIRECTOR`
+   - tick **Tự kiểm tra cập nhật khi mở app**
+
+Updating later: **Help → Check for Updates…** (or automatic at start-up). The app
+downloads `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip` from the latest GitHub Release,
+copies it over the project folder (`.venv`, `.env`, `.git` are never touched),
+runs `pip install -r requirements.txt`, then restarts itself. Publish a new
+version by bumping `app/version.py` and pushing a tag (section 5).
+
+---
+
+## 3. Build the .app locally on macOS (optional)
 
 Requirements: macOS 12+, Xcode Command Line Tools (`xcode-select --install`),
 Homebrew (`brew install python@3.12 ffmpeg`), internet for pip.
 
 ```bash
-cd "/Users/levanquang/Documents/AI AUDIO DIRECT/AI-AUDIO-DIRECTOR"
+cd /Users/levanquang/Documents/AI-AUDIO-DIRECTOR
 bash scripts/build_macos.sh
 ```
 
@@ -71,6 +133,8 @@ The script creates an isolated build environment `.venv-build`, installs
 - `dist/AI Audio Director.app` — double-click to run
 - `dist/AI-Audio-Director-macOS.zip` — share/upload this
 
+To keep a copy in Applications: `cp -R "dist/AI Audio Director.app" /Applications/`.
+
 Notes:
 
 - The app is **not code-signed**. On another Mac, right-click → **Open** the first
@@ -78,43 +142,58 @@ Notes:
 - FFmpeg is **not bundled** (`brew install ffmpeg`). If the app cannot find it
   (e.g. when started from Finder), set `/opt/homebrew/bin/ffmpeg` and
   `/opt/homebrew/bin/ffprobe` in **Settings → Paths & Data**.
-- The packaged app does **not** self-update (see section 4); it opens the release
-  page when a new version is found. The source installation (`python -m app.main`)
-  does self-update.
+- The packaged app does **not** self-update (see section 5); it opens the release
+  page when a new version is found. The source installation (`python -m app.main`,
+  section 2) does self-update. To update the `.app`: `git pull` in the project
+  folder, then run `bash scripts/build_macos.sh` again.
 
 ---
 
-## 3. Build on Windows
+## 4. Build / install on Windows
 
-### Option A — no Windows PC needed (recommended)
+### Option A — download the installer from GitHub Releases (no Windows PC needed)
 
-Push a tag (`git tag v0.4.1 && git push origin v0.4.1`) and download
-`AI-Audio-Director-Windows.zip` from the GitHub **Releases** page. The
-`windows-latest` runner builds it automatically and the release is published even
-if the optional macOS job does not get a runner.
+Push a tag (`git tag v0.4.2 && git push origin v0.4.2`) and download
+**`AI-Audio-Director-Setup-<version>.exe`** from the GitHub **Releases** page.
+The `windows-latest` runner builds it automatically (Inno Setup) and the release
+is published even if the optional macOS job does not get a runner.
+
+On Windows: double-click the `.exe` → follow the wizard (installs for the current
+user in `%LOCALAPPDATA%\Programs\AI Audio Director`, no admin rights needed) →
+Start-Menu shortcut **AI Audio Director** (optional desktop shortcut) → uninstall
+via *Settings → Apps*.
+
+`AI-Audio-Director-Windows.zip` (portable, same release) still works without an
+installer: unzip, run `AI Audio Director.exe`.
 
 ### Option B — build on a Windows machine
 
 1. Install Python 3.12 from <https://www.python.org/downloads/windows/>
    (tick *Add python.exe to PATH*) and FFmpeg: `winget install Gyan.FFmpeg`.
+   For the installer also install Inno Setup 6: `winget install JRSoftware.InnoSetup`.
 2. In PowerShell, inside the project folder:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1
    ```
 
-   Results: `dist\AI Audio Director\AI Audio Director.exe` and
-   `dist\AI-Audio-Director-Windows.zip`.
+   Results: `dist\AI Audio Director\AI Audio Director.exe`,
+   `dist\AI-Audio-Director-Windows.zip`, and — when Inno Setup is installed —
+   `dist\AI-Audio-Director-Setup-<version>.exe` (built by
+   `scripts\build_windows_installer.ps1`, called automatically at the end).
 
 Notes:
 
 - Windows SmartScreen may warn about an unsigned app → *More info → Run anyway*.
 - FFmpeg is not bundled: `winget install Gyan.FFmpeg`; if the app cannot find it,
   set the paths in **Settings → Paths & Data**.
+- On Windows the install is *per-user* (no UAC prompt). If you want a
+  machine-wide install, edit `packaging\windows_installer.iss`
+  (`PrivilegesRequired=admin`) and rebuild.
 
 ---
 
-## 4. In-app updates (GitHub Releases)
+## 5. In-app updates (GitHub Releases)
 
 The desktop app (v0.4.0+) has **Help → Check for Updates…** and an optional silent
 check at start-up (Settings → *Paths & Data* → **Cập nhật từ GitHub**):
@@ -156,22 +235,26 @@ installer. (The macOS machine that runs from source is the one that auto-updates
 1. Edit `app/version.py` (`__version__ = "0.5.0"`), `pyproject.toml`, add a
    `CHANGELOG.md` entry, commit.
 2. `git tag v0.5.0 && git push origin v0.5.0`.
-3. Wait for the **Release** workflow; the new release with `source.zip` +
-   `AI-Audio-Director-Windows.zip` appears on GitHub (plus `macOS.zip` when the
-   optional macOS runner succeeded). Apps still on an older version (source
-   installation) will offer the update on their next start-up.
+3. Wait for the **Release** workflow; the new release with `source.zip`,
+   `AI-Audio-Director-Setup-<X.Y.Z>.exe` and `AI-Audio-Director-Windows.zip`
+   appears on GitHub (plus `macOS.zip` when the optional macOS runner succeeded).
+   Apps still on an older version (source installation) will offer the update on
+   their next start-up.
 
 ---
 
-## 5. Build troubleshooting
+## 6. Build troubleshooting
 
 | Symptom | Fix |
 |---|---|
 | PyInstaller: `ModuleNotFoundError: PySide6` | run the build script (it installs `requirements.txt` + `requirements-build.txt` into `.venv-build`) |
 | macOS: “AI Audio Director” cannot be opened because the developer cannot be verified | right-click → Open, or `xattr -dr com.apple.quarantine "dist/AI Audio Director.app"` |
 | macOS app: FFmpeg not found | Settings → Paths & Data → `/opt/homebrew/bin/ffmpeg`, `/opt/homebrew/bin/ffprobe` |
-| Windows: “Windows protected your PC” | More info → Run anyway (unsigned build) |
-| “Build macOS app (optional)” queued long / fails with “not acquired by Runner” | GitHub had no macOS runner free; the Release (source zip + Windows zip) is still published. Build locally with `bash scripts/build_macos.sh` |
+| macOS: double-clicking `scripts/run_macos.command` opens Terminal but nothing starts | run `chmod +x scripts/run_macos.command`, and make sure `.venv` exists (section 2, step 3) |
+| Windows: “Windows protected your PC” | More info → Run anyway (unsigned build/installer) |
+| Windows installer: “Không tìm thấy Inno Setup 6 (ISCC.exe)” | `winget install JRSoftware.InnoSetup`, reopen PowerShell, run `scripts\build_windows_installer.ps1` again |
+| Windows installer build fails during the Release workflow | the job is optional (`continue-on-error`): the release still publishes `AI-Audio-Director-Windows.zip` (portable); check the “Build Windows installer (.exe)” step log |
+| “Build macOS app (optional)” queued long / fails with “not acquired by Runner” | GitHub had no macOS runner free; the Release (source zip + Windows installer/zip) is still published. Build locally with `bash scripts/build_macos.sh` |
 | Release workflow fails at “Build macOS app” with a PyInstaller error | open the Actions log; the PyInstaller output names the missing module/plugin (fix is optional for publishing) |
 | In-app update says 404 | repo is private or has no Release yet — make it public and push a `v*` tag |
 | In-app update: “Không truy cập được GitHub” | no internet / firewall; try **Help → Check for Updates…** again later |

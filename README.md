@@ -6,11 +6,12 @@ and emotions, and automatically designs, mixes, masters and exports the complete
 audio experience: background music, sound effects, ambience, enhanced dialogue,
 cinematic layers and a Premiere-ready package.
 
-> **Version 0.4.1 — alpha.** The engine, CLI, exporters and automated tests are
+> **Version 0.4.2 — alpha.** The engine, CLI, exporters and automated tests are
 > verified headless (Linux); the desktop UI has been run on macOS 14.7.1
 > (v0.2.1–v0.4.0). The GitHub Release workflow ran for the first time on v0.4.0
-> (tests ✅, Windows build ✅, macOS runner unavailable → v0.4.1 makes the macOS job
-> optional). Windows UI run and the PyInstaller builds have not been verified yet —
+> (tests ✅, Windows build ✅, macOS runner unavailable → v0.4.1 made the macOS job
+> optional; v0.4.2 adds the Inno Setup `.exe` installer). Windows UI run and the
+> PyInstaller builds have not been verified yet —
 > see [Verification status](#verification-status). Nothing is
 > downloaded except GitHub release archives for the optional in-app updater; you
 > always work with your own licensed audio library.
@@ -46,6 +47,13 @@ cinematic layers and a Premiere-ready package.
 > asset is attached only if it ran. A missing macOS runner never blocks a release —
 > the source zip (used by the in-app updater) and the Windows zip are always
 > published. Build the macOS `.app` locally with `scripts/build_macos.sh`.
+
+> **v0.4.2 — Windows installer + macOS launcher.** The Release workflow now also
+> builds `AI-Audio-Director-Setup-<version>.exe` with Inno Setup 6 (per-user
+> install, Start-Menu + optional desktop shortcut, uninstaller). New
+> `scripts/run_macos.command` starts the macOS source installation by
+> double-clicking it in Finder. Detailed setup: [docs/BUILD.md](docs/BUILD.md)
+> (sections 2–4).
 
 ---
 
@@ -206,12 +214,15 @@ Full CLI reference, presets and timeline details: [docs/USAGE.md](docs/USAGE.md)
 
 ### Build a desktop app / publish a release
 
-- **macOS:** `bash scripts/build_macos.sh` → `dist/AI Audio Director.app`
-- **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1`
-- **Both automatically:** push a tag (`git tag v0.4.1 && git push origin v0.4.1`) —
-  the GitHub Actions *Release* workflow tests, builds the Windows zip and
-  publishes a GitHub Release with `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip` and
-  `AI-Audio-Director-Windows.zip`. The macOS build job is optional: its
+- **macOS (run from source, auto-updates):** section 2 of [docs/BUILD.md](docs/BUILD.md); double-click `scripts/run_macos.command`
+- **macOS (`.app` bundle):** `bash scripts/build_macos.sh` → `dist/AI Audio Director.app`
+- **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1` →
+  `dist\AI-Audio-Director-Windows.zip` and (with Inno Setup 6) `dist\AI-Audio-Director-Setup-<version>.exe`
+- **Both automatically:** push a tag (`git tag v0.4.2 && git push origin v0.4.2`) —
+  the GitHub Actions *Release* workflow tests, builds the Windows portable zip +
+  Inno Setup installer and publishes a GitHub Release with
+  `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip`, `AI-Audio-Director-Setup-<X.Y.Z>.exe`
+  and `AI-Audio-Director-Windows.zip`. The macOS build job is optional: its
   `AI-Audio-Director-macOS.zip` is attached only when a macOS runner was available,
   and never blocks the release.
 - **In-app updates:** set the GitHub repo in **Settings → Paths & Data → Cập nhật
@@ -310,7 +321,7 @@ Details, limitations and the UXP investigation: [docs/PREMIERE_EXPORT.md](docs/P
 | CLI end-to-end | ✅ verified | subprocess test: pipeline, render, qc, design, approve, export |
 | AI providers (live API calls) | 🔌 mock-tested only | HTTP layer unit-tested with a fake server; real endpoints not called in CI |
 | PySide6 desktop UI | 🖥 basic workflow **verified on macOS 14.7.1** (v0.2.1–v0.3.0, 4K H.264 footage); Windows UI run not yet verified | bugs found on the first real run were fixed (see CHANGELOG 0.2.1–0.3.0); backend calls used by the UI are tested headless |
-| PyInstaller builds + GitHub Release workflow | ⚙️ first GitHub Actions run on v0.4.0: Tests ✅, Windows build ✅ (119 MB artifact), macOS job ❌ (no runner assigned) — macOS job made optional in v0.4.1 so release publishes without it; local PyInstaller builds not yet run | `scripts/build_macos.sh`, `scripts/build_windows.ps1`, `packaging/AI-Audio-Director.spec`, `.github/workflows/release.yml`; see [docs/BUILD.md](docs/BUILD.md) |
+| PyInstaller builds + GitHub Release workflow | ⚙️ first GitHub Actions run on v0.4.0: Tests ✅, Windows build ✅ (119 MB artifact), macOS job ❌ (no runner assigned) — macOS job made optional in v0.4.1 so release publishes without it; v0.4.2 adds the Inno Setup Windows installer (not run yet); local PyInstaller builds not yet run | `scripts/build_macos.sh`, `scripts/build_windows.ps1`, `scripts/build_windows_installer.ps1`, `packaging/AI-Audio-Director.spec`, `packaging/windows_installer.iss`, `.github/workflows/release.yml`; see [docs/BUILD.md](docs/BUILD.md) |
 | In-app updater (`app/core/updater.py`) | ✅ logic verified headless (13 tests); live GitHub round-trip not run in the sandbox | version compare, release parsing, zip-slip-safe apply, `.env`/`.venv` protection, config |
 | Importing the XML into Adobe Premiere Pro | ⚠️ not verified in an automated test | follow [docs/PREMIERE_EXPORT.md](docs/PREMIERE_EXPORT.md) and report issues |
 
@@ -357,4 +368,4 @@ exports or caches.
 
 - License: [MIT](LICENSE) © 2026 AI Audio Director contributors.
 - Demo assets generated by `scripts/generate_demo_assets.py`: CC0 1.0.
-- Version: **0.4.1** — see [CHANGELOG.md](CHANGELOG.md).
+- Version: **0.4.2** — see [CHANGELOG.md](CHANGELOG.md).

@@ -1,10 +1,11 @@
 name: Release
 
-# Push a tag like v0.4.1 → tests → Windows build (required) + macOS build (optional)
+# Push a tag like v0.4.2 → tests → Windows build (required) + macOS build (optional)
 # → publishes a GitHub Release with:
-#   AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip   (always — used by the in-app "Check for Updates")
-#   AI-Audio-Director-Windows.zip           (always — unzip and run the .exe)
-#   AI-Audio-Director-macOS.zip             (only when the macOS runner is available)
+#   AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip    (always — used by the in-app "Check for Updates")
+#   AI-Audio-Director-Setup-<X.Y.Z>.exe      (always — Windows installer built with Inno Setup)
+#   AI-Audio-Director-Windows.zip            (always — portable one-folder build)
+#   AI-Audio-Director-macOS.zip              (only when the macOS runner is available)
 #
 # The Release job depends only on the Windows build, so a release is still published
 # when the macOS job could not get a GitHub-hosted macOS runner (arm64 runners often
@@ -47,10 +48,19 @@ jobs:
       - name: Build with PyInstaller
         shell: pwsh
         run: ./scripts/build_windows.ps1
+      - name: Install Inno Setup (for the .exe installer)
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build Windows installer (.exe)
+        shell: pwsh
+        continue-on-error: true
+        run: ./scripts/build_windows_installer.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: AI-Audio-Director-Windows
-          path: dist/AI-Audio-Director-Windows.zip
+          path: |
+            dist/AI-Audio-Director-Windows.zip
+            dist/AI-Audio-Director-Setup-*.exe
           if-no-files-found: error
 
   build-macos:
@@ -100,6 +110,9 @@ jobs:
           mkdir -p release_assets
           cp "AI-AUDIO-DIRECTOR-${GITHUB_REF_NAME}-source.zip" release_assets/
           cp assets/AI-Audio-Director-Windows.zip release_assets/
+          for f in assets/AI-Audio-Director-Setup-*.exe; do
+            if [ -f "$f" ]; then cp "$f" release_assets/; fi
+          done
           if [ -f assets/AI-Audio-Director-macOS.zip ]; then
             cp assets/AI-Audio-Director-macOS.zip release_assets/
           fi

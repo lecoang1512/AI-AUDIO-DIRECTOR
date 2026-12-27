@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ai-audio-director"
-version = "0.4.1"
+version = "0.4.2"
 description = "AI Audio Director - Intelligent AI Video Sound Design Studio (analysis, music/SFX/ambience direction, voice enhancement, mixing, mastering, Premiere-ready export)"
 readme = "README.md"
 requires-python = ">=3.10"
