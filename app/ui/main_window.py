@@ -38,7 +38,7 @@ from app.audio.library import LibraryError
 from app.core import updater
 from app.core.config import AppConfig
 from app.core.labels_vi import emotion_vi, env_vi
-from app.core.models import find_clip
+from app.core.models import find_clip, find_track
 from app.core.project_manager import ProjectError, ProjectManager
 from app.core.util import format_clock, safe_filename
 from app.timeline import engine as timeline_engine
@@ -77,6 +77,11 @@ class MainWindow(QMainWindow):
         self._rewind_timer = QTimer(self)
         self._rewind_timer.setInterval(180)
         self._rewind_timer.timeout.connect(self._on_rewind_tick)
+        # Tự động render lại bản nghe thử (mix) sau khi thiết kế thay đổi
+        self._autorender_timer = QTimer(self)
+        self._autorender_timer.setSingleShot(True)
+        self._autorender_timer.setInterval(350)
+        self._autorender_timer.timeout.connect(self._autorender_timeout)
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         screen = QGuiApplication.primaryScreen()
@@ -240,6 +245,8 @@ class MainWindow(QMainWindow):
         self.bottom.previewClipRequested.connect(self._on_preview_clip)
         self.bottom.seekRequested.connect(self._on_seek_requested)
         self.bottom.clipEdited.connect(self._on_clip_update_requested)
+        self.bottom.trackMuteToggled.connect(self._on_track_mute_toggled)
+        self.bottom.trackSoloToggled.connect(self._on_track_solo_toggled)
         # right panel
         self.right.dialogueSettingsApplyRequested.connect(self._on_dialogue_settings_apply)
         self.right.voicePreviewRequested.connect(self._on_voice_preview)
@@ -673,8 +680,10 @@ class MainWindow(QMainWindow):
         self._set_status(
             f"Đã tạo thiết kế âm thanh: {len(design.clips)} clip "
             f"({stats.get('music_clips', 0)} nhạc, {stats.get('sfx_clips', 0)} hiệu ứng, {stats.get('ambient_clips', 0)} môi trường). "
-            "Bấm Render Preview (F7) để nghe thử toàn bộ."
+            "Đang render bản nghe thử (mix) — nút Play sẽ phát bản mix có đủ nhạc/SFX/môi trường/giọng."
         )
+        # Tự render bản mix để nghe được ngay thiết kế vừa tạo (không phải âm thanh gốc)
+        self._schedule_preview_render()
 
     def _on_dialogue_settings_apply(self, changes: dict) -> None:
         if self.manager.project.design is None:
@@ -691,11 +700,18 @@ class MainWindow(QMainWindow):
         design = self.manager.project.design
         stats = design.stats or {}
         if not stats.get("dialogue_enabled", True):
-            self._set_status("Đã TẮT âm thanh gốc của video — bản mix chỉ còn nhạc/hiệu ứng/môi trường.")
+            self._set_status("Đã TẮT âm thanh gốc của video — bản mix chỉ còn nhạc/hiệu ứng/môi trường. Đang render lại bản nghe thử…")
         elif design.voice.enabled:
-            self._set_status(f"Âm thanh gốc: BẬT + tăng cường giọng bằng AI (âm lượng {stats.get('dialogue_gain_db', 0.0):+.1f} dB).")
+            self._set_status(
+                f"Âm thanh gốc: BẬT + tăng cường giọng bằng AI (âm lượng {stats.get('dialogue_gain_db', 0.0):+.1f} dB) — "
+                "dòng A1 tắt, A2 (giọng đã xử lý) được dùng trong bản mix. Đang render lại bản nghe thử…"
+            )
         else:
-            self._set_status(f"Âm thanh gốc: BẬT giọng gốc chưa xử lý (âm lượng {stats.get('dialogue_gain_db', 0.0):+.1f} dB).")
+            self._set_status(
+                f"Âm thanh gốc: BẬT giọng gốc chưa xử lý (âm lượng {stats.get('dialogue_gain_db', 0.0):+.1f} dB) — "
+                "dòng A1 được dùng trong bản mix, A2 tắt. Đang render lại bản nghe thử…"
+            )
+        self._schedule_preview_render()
 
     def _on_design_settings_apply(self, changes: dict) -> None:
         if self.manager.project.design is None:
@@ -709,7 +725,8 @@ class MainWindow(QMainWindow):
         self.manager.dirty = True
         self._invalidate_preview()
         self._refresh_after_design_change()
-        self._set_status("Đã áp dụng cài đặt. Nếu vừa đổi Preset, bấm Generate Sound Design (F6) để tạo lại các clip theo preset mới.")
+        self._set_status("Đã áp dụng cài đặt. Nếu vừa đổi Preset, bấm Generate Sound Design (F6) để tạo lại các clip theo preset mới. Đang render lại bản nghe thử…")
+        self._schedule_preview_render()
 
     # ---------------------------------------------------------- clip actions
     def _on_clip_selected(self, clip_id: str) -> None:
@@ -741,7 +758,8 @@ class MainWindow(QMainWindow):
         clip = find_clip(self.manager.project.design, clip_id)
         if clip is not None:
             self.right.set_clip(clip)
-        self._set_status(f"Đã cập nhật clip '{updated.name}'.")
+        self._set_status(f"Đã cập nhật clip '{updated.name}'. Đang render lại bản nghe thử…")
+        self._schedule_preview_render()
 
     def _on_delete_clip(self, clip_id: str) -> None:
         project = self.manager.project
@@ -754,7 +772,8 @@ class MainWindow(QMainWindow):
         self._selected_clip_id = ""
         self._invalidate_preview()
         self._refresh_after_design_change()
-        self._set_status("Đã xoá clip. Bấm Generate Sound Design (F6) nếu muốn AI tạo lại.")
+        self._set_status("Đã xoá clip. Bấm Generate Sound Design (F6) nếu muốn AI tạo lại. Đang render lại bản nghe thử…")
+        self._schedule_preview_render()
 
     def _on_preview_clip(self, clip_id: str) -> None:
         if self.manager.project.design is None:
@@ -796,21 +815,85 @@ class MainWindow(QMainWindow):
             self.audio_preview.stop()
             self._audio_preview_tag = ()
 
+    # ---------------------------------------------------- track mute / solo
+    def _on_track_mute_toggled(self, track_id: str) -> None:
+        """Nút M trên timeline: tắt/bật một dòng A1–A6 trong bản mix."""
+        design = self.manager.project.design
+        track = find_track(design, track_id)
+        if track is None:
+            return
+        track.muted = not track.muted
+        self.manager.dirty = True
+        self._refresh_after_design_change()
+        state = "TẮT" if track.muted else "BẬT"
+        hint = " — bản mix giờ chỉ còn các dòng đang bật." if track.muted else "."
+        self._set_status(f"Dòng {track_id} ({track_vi(track_id)}): {state}{hint} Đang render lại bản nghe thử…")
+        self._schedule_preview_render()
+
+    def _on_track_solo_toggled(self, track_id: str) -> None:
+        """Nút S trên timeline: chỉ nghe riêng dòng này (bỏ S để nghe lại toàn bộ)."""
+        design = self.manager.project.design
+        track = find_track(design, track_id)
+        if track is None:
+            return
+        track.solo = not track.solo
+        self.manager.dirty = True
+        self._refresh_after_design_change()
+        if track.solo:
+            self._set_status(f"Nghe riêng dòng {track_id} ({track_vi(track_id)}) — bản mix chỉ còn dòng này. Bấm S lần nữa để nghe lại tất cả.")
+        else:
+            self._set_status(f"Bỏ nghe riêng dòng {track_id} ({track_vi(track_id)}) — bản mix trở lại bình thường.")
+        self._schedule_preview_render()
+
     # ---------------------------------------------------------------- preview
-    def _on_render_preview(self) -> None:
-        if self.manager.project.design is None:
-            QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
+    def _schedule_preview_render(self) -> None:
+        """Hẹn render lại bản mix (nghe thử) sau khi thiết kế thay đổi.
+
+        Nhờ vậy nút Play trên preview luôn phát bản mix mới nhất (có nhạc/SFX/
+        môi trường/giọng đã xử lý) thay vì âm thanh gốc của video.
+        """
+        design = self.manager.project.design
+        if design is None or self.manager.project.video is None:
+            return
+        if not any(c.enabled and c.status == "approved" for c in design.clips):
+            return
+        self._autorender_timer.start()
+
+    def _autorender_timeout(self) -> None:
+        if self._worker is not None:
+            # đang có tác vụ khác → thử lại sau ít giây
+            self._autorender_timer.start()
+            return
+        self._on_render_preview(auto=True)
+
+    def _on_render_preview(self, auto: bool = False) -> None:
+        design = self.manager.project.design
+        if design is None:
+            if not auto:
+                QMessageBox.information(self, APP_NAME, "Hãy Generate Sound Design trước.")
+            return
+        if self._worker is not None:
+            return
+        if not any(c.enabled and c.status == "approved" for c in design.clips):
+            if not auto:
+                QMessageBox.information(self, APP_NAME, "Chưa có clip nào được duyệt trong thiết kế.")
             return
         self.audio_preview.stop()
         self._audio_preview_tag = ()
-        self._run_task("Đang render bản mix để nghe thử…", lambda cb: self.manager.render_preview_video(progress=cb), self._on_preview_rendered)
+        label = "Đang render lại bản nghe thử (mix)…" if auto else "Đang render bản mix để nghe thử…"
+        self._run_task(
+            label,
+            lambda cb: self.manager.render_preview_video(progress=cb),
+            lambda result, is_auto=auto: self._on_preview_rendered(result, auto=is_auto),
+        )
 
-    def _on_preview_rendered(self, info: dict) -> None:
+    def _on_preview_rendered(self, info: dict, auto: bool = False) -> None:
         loud = info.get("loudness") or {}
         qc = info.get("qc")
         self._qc_md_text = info.get("qc_markdown") or QC_PLACEHOLDER
-        self._playhead = 0.0
-        self.bottom.set_playhead(0.0)
+        resume_ms = int(round(max(0.0, self._playhead) * 1000.0)) if auto else 0
+        self._playhead = resume_ms / 1000.0
+        self.bottom.set_playhead(self._playhead)
         self.bottom.set_waveform(
             info.get("peaks"), float(info.get("duration", 0.0)),
             label=f"Bản mix cuối (preview) · {loud.get('integrated_lufs')} LUFS · đỉnh {loud.get('true_peak_db')} dBTP · QC: {qc.status if qc else 'n/a'}",
@@ -826,13 +909,15 @@ class MainWindow(QMainWindow):
             autoplay=True,
             duration_ms=int(round(float(info.get("duration", 0.0)) * 1000)),
             audio_only=audio_only,
+            start_ms=resume_ms,
         )
         self._refresh_reports()
-        self.center.tabs.setCurrentIndex(2)
-        self.center.show_qc_report()
+        if not auto:
+            self.center.tabs.setCurrentIndex(2)
+            self.center.show_qc_report()
         self._set_status(
             f"Xong bản xem trước — {loud.get('integrated_lufs')} LUFS · true peak {loud.get('true_peak_db')} dBTP · QC: {qc.status if qc else 'n/a'}. "
-            "Xem chi tiết ở thẻ Báo cáo → Báo cáo QC."
+            + ("Bản mix đã cập nhật theo thay đổi (phát lại từ vị trí playhead)." if auto else "Xem chi tiết ở thẻ Báo cáo → Báo cáo QC.")
         )
 
     def _on_voice_preview(self, processed: bool) -> None:
@@ -860,12 +945,37 @@ class MainWindow(QMainWindow):
         loud = (info.get("loudness") or {}).get("integrated_lufs")
         report = info.get("report") or {}
         start = float(info.get("start_seconds") or 0.0)
+        processed = bool(info.get("processed"))
         detail = ""
-        if info.get("processed") and report.get("enabled"):
+        lines: list[str] = []
+        if processed and report.get("enabled"):
             detail = (
                 f" · {report.get('loudness_before_lufs')} → {report.get('loudness_after_lufs')} LUFS"
                 f" · nền ồn {report.get('noise_floor_before_db')} → {report.get('noise_floor_after_db')} dBFS"
             )
+            hum = report.get("hum_detected_hz")
+            gain = report.get("gain_applied_db")
+            lines.append(
+                f"Giọng đã xử lý: {report.get('loudness_before_lufs')} → {report.get('loudness_after_lufs')} LUFS "
+                f"({gain:+.1f} dB) · nền ồn {report.get('noise_floor_before_db')} → {report.get('noise_floor_after_db')} dBFS · "
+                + (f"đã lọc ù {hum} Hz · " if hum else "không phát hiện ù điện · ")
+                + "khử ồn, EQ hiện diện, nén, chuẩn hoá."
+            )
+        else:
+            lines.append(f"Giọng gốc chưa xử lý: {loud} LUFS.")
+        if info.get("used_in_mix"):
+            lines.append(
+                "Bản mix hiện tại ĐANG dùng dòng A2 (giọng đã xử lý)." if processed
+                else "Bản mix hiện tại ĐANG dùng dòng A1 (giọng gốc)."
+            )
+        elif processed:
+            if not info.get("voice_enabled", True):
+                lines.append("Ô 'Tăng cường giọng nói bằng AI' đang TẮT → bản mix dùng A1 (giọng gốc); bật ô rồi bấm 'Áp dụng âm thanh gốc' để dùng A2.")
+            elif not info.get("dialogue_enabled", True):
+                lines.append("Ô 'Dùng tiếng gốc của video' đang TẮT → bản mix không có giọng nói.")
+        else:
+            lines.append("Bản mix hiện tại đang dùng A2 (giọng đã xử lý) — nghe giọng gốc chỉ để so sánh.")
+        self.right.set_voice_preview_info(" ".join(lines))
         self._set_status(
             f"Đang phát thử giọng: {info.get('label')} từ {format_clock(start)} ({loud} LUFS){detail} — "
             "bấm lại nút hoặc '■ Dừng phát' để dừng."

@@ -4,6 +4,35 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.6] - 2026-12-27
+
+### Added / Changed — nghe rõ từng dòng A1–A6, tự render bản mix, so sánh giọng gốc / đã xử lý
+
+- **Nút M (tắt/bật) và S (nghe riêng) cho từng dòng A1–A6 trên timeline**: bấm trực
+  tiếp trong cột tên track; trạng thái lưu ở `design.tracks[i].muted/solo` (nằm
+  trong file `.aadproj`, mixer đã tôn trọng mute/solo khi render). Clip của dòng bị
+  tắt/chế độ nghe riêng được làm mờ để thấy ngay dòng nào đang nghe được. Bấm M/S
+  không làm mất lựa chọn clip.
+- **Tự động render bản mix (nghe thử)**: sau khi **Generate Sound Design** và sau
+  mỗi lần sửa thiết kế (bật/tắt/nghe riêng dòng, sửa/xoá clip, đổi cài đặt âm
+  thanh gốc / thiết kế), app tự render lại bản mix trong nền và phát từ đúng vị trí
+  playhead hiện tại (`VideoPreview.load(..., start_ms=…)`). Trước đây sau Generate,
+  nút Play chỉ phát **âm thanh gốc của video**; giờ Play phát **bản mix** (nhạc nền
+  A3, SFX A4, môi trường A5, giọng A1/A2…). Render tự động không chuyển sang thẻ
+  Báo cáo.
+- **Báo cáo nghe thử giọng** (panel Properties, dưới hai nút Nghe giọng): sau khi
+  bấm, hiện LUFS trước → sau, nền ồn trước → sau, lọc ù (Hz), mức tăng/giảm dB và
+  cho biết bản mix đang dùng **A1 (giọng gốc)** hay **A2 (giọng đã xử lý)**; cảnh
+  báo nếu ô "Tăng cường giọng nói bằng AI" / "Dùng tiếng gốc của video" đang tắt.
+- **"Nghe giọng đã xử lý" luôn chạy chuỗi xử lý** kể cả khi ô "Tăng cường giọng nói
+  bằng AI" đang tắt (trước đây trả lại âm thanh y nguyên → nghe giống hệt giọng
+  gốc). `preview_voice_audio` trả thêm `voice_enabled`, `dialogue_enabled`,
+  `used_in_mix`.
+- Ghi chú: đổi Preset / bấm "Áp dụng âm thanh gốc" sẽ đồng bộ lại A1/A2 theo ô
+  "Tăng cường giọng nói bằng AI"; M/S bật tay trên A1/A2 được giữ nguyên cho tới
+  khi bấm "Áp dụng âm thanh gốc".
+- Tests: 110 (kiểm tra cờ `used_in_mix` và việc ép chạy chuỗi xử lý giọng).
+
 ## [0.4.5] - 2026-12-27
 
 ### Changed — playback UX: focus-scoped shortcuts, J/K/L, draggable playhead, voice preview from playhead

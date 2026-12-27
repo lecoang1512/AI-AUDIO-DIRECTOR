@@ -24,13 +24,16 @@ from app.core.models import TRACK_ORDER
 from app.timeline.engine import compute_drag_edit
 from app.ui.theme import COLORS, TRACK_COLORS, font
 
-HEADER_W = 156
+HEADER_W = 196
 RULER_H = 22
 ROW_H = 26
 EDGE_PX = 7            # vùng bắt mép clip để kéo thu ngắn / kéo dài
 MIN_TRIM_PX = 18       # clip quá hẹp thì chỉ kéo dời, không trim
 PLAYHEAD_HIT_PX = 6    # bán kính bắt đường playhead để kéo tua
 SCRUB_INTERVAL_MS = 40 # giãn cách phát seekRequested khi kéo (tránh nghẽn giải mã frame)
+CHIP_W = 20            # nút M (tắt/bật) và S (nghe riêng) trong cột nhãn track
+CHIP_H = 16
+CHIP_GAP = 3
 
 
 class SimpleTimeline(QWidget):
@@ -38,6 +41,8 @@ class SimpleTimeline(QWidget):
     selectionCleared = Signal()
     seekRequested = Signal(float)
     clipEdited = Signal(str, dict)
+    trackMuteToggled = Signal(str)
+    trackSoloToggled = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -66,7 +71,8 @@ class SimpleTimeline(QWidget):
         self.setToolTip(
             "Kéo thân clip để dời clip · kéo mép trái/phải để thu ngắn hoặc kéo dài · "
             "bấm vào clip để chọn (sửa chi tiết ở panel phải) · "
-            "bấm/kéo trên thước thời gian hoặc kéo đường playhead để tua video."
+            "bấm/kéo trên thước thời gian hoặc kéo đường playhead để tua video · "
+            "nút M: tắt/bật từng dòng (A1–A6) · nút S: chỉ nghe riêng dòng đó."
         )
 
     # ------------------------------------------------------------- setters
@@ -157,6 +163,19 @@ class SimpleTimeline(QWidget):
             return containing, "move"
         return None, ""
 
+    # ------------------------------------------------------- track M/S state
+    def _tracks_by_id(self) -> dict:
+        if self._design is None:
+            return {}
+        return {t.id: t for t in getattr(self._design, "tracks", [])}
+
+    def _chip_rects(self, row: int) -> tuple[QRectF, QRectF]:
+        """Vùng bấm nút M (tắt/bật) và S (nghe riêng) của hàng track *row*."""
+        y = RULER_H + row * ROW_H + (ROW_H - CHIP_H) / 2.0
+        solo_x = HEADER_W - 4 - CHIP_W
+        mute_x = solo_x - CHIP_GAP - CHIP_W
+        return QRectF(mute_x, y, CHIP_W, CHIP_H), QRectF(solo_x, y, CHIP_W, CHIP_H)
+
     # -------------------------------------------------------------- painting
     def paintEvent(self, event) -> None:  # noqa: N802 - Qt override
         painter = QPainter(self)
@@ -194,6 +213,9 @@ class SimpleTimeline(QWidget):
             painter.setPen(QPen(QColor(COLORS["border"]), 1))
             painter.drawLine(0, y + ROW_H, w, y + ROW_H)
 
+        tracks = self._tracks_by_id()
+        solo_active = any(bool(t.solo) for t in tracks.values())
+
         # clip — cắt gọn trong vùng nội dung (không bao giờ đè lên cột nhãn)
         painter.save()
         try:
@@ -209,8 +231,14 @@ class SimpleTimeline(QWidget):
                     x1 = self.time_to_x(c_end)
                     rect = QRectF(x0, RULER_H + row * ROW_H + 3, max(2.0, x1 - x0), ROW_H - 6)
                     color = QColor(TRACK_COLORS.get(clip.track, "#8899aa"))
-                    visible = clip.enabled and clip.status == "approved"
-                    color.setAlpha(170 if visible else 70)
+                    track_info = tracks.get(clip.track)
+                    track_muted = bool(track_info.muted) if track_info is not None else False
+                    track_solo = bool(track_info.solo) if track_info is not None else False
+                    visible = (
+                        clip.enabled and clip.status == "approved"
+                        and not track_muted and (not solo_active or track_solo)
+                    )
+                    color.setAlpha(170 if visible else 55)
                     painter.setBrush(color)
                     selected = clip.id == self._selected
                     painter.setPen(QPen(QColor("#ffffff") if selected else QColor(COLORS["border"]), 1.6 if selected else 1.0))
@@ -232,11 +260,29 @@ class SimpleTimeline(QWidget):
         painter.fillRect(0, RULER_H, HEADER_W, h - RULER_H, QColor("#0f161e"))
         for i, track_id in enumerate(TRACK_ORDER):
             y = RULER_H + i * ROW_H
+            track_info = tracks.get(track_id)
+            muted = bool(track_info.muted) if track_info is not None else False
+            solo = bool(track_info.solo) if track_info is not None else False
             accent = QColor(TRACK_COLORS.get(track_id, COLORS["text"]))
+            if muted or (solo_active and not solo):
+                accent.setAlpha(90)
             painter.fillRect(6, y + 8, 3, ROW_H - 16, accent)
             painter.setFont(font(8, bold=True))
-            painter.setPen(QColor(COLORS["text"]))
+            label_color = QColor(COLORS["muted"] if (muted or (solo_active and not solo)) else COLORS["text"])
+            painter.setPen(label_color)
             painter.drawText(14, y + 17, track_vi(track_id))
+            # nút M (tắt/bật) và S (nghe riêng) — bấm để test từng dòng A1–A6
+            mute_rect, solo_rect = self._chip_rects(i)
+            for rect, letter, active, active_color, text_on_color in (
+                (mute_rect, "M", muted, "#d9534f", "#ffffff"),
+                (solo_rect, "S", solo, COLORS["accent"], "#101820"),
+            ):
+                painter.setPen(QPen(QColor(COLORS["border"]), 1))
+                painter.setBrush(QColor(active_color) if active else QColor("#1b2633"))
+                painter.drawRoundedRect(rect, 3, 3)
+                painter.setPen(QColor(text_on_color if active else COLORS["muted"]))
+                painter.setFont(font(7, bold=True))
+                painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, letter)
         painter.setPen(QPen(QColor(COLORS["border"]), 1))
         painter.drawLine(HEADER_W, 0, HEADER_W, h)
 
@@ -250,6 +296,18 @@ class SimpleTimeline(QWidget):
         self.setFocus(Qt.FocusReason.MouseFocusReason)
         pos = event.position()
         if pos.x() < HEADER_W:
+            # Cột nhãn track: bấm nút M (tắt/bật dòng) hoặc S (nghe riêng dòng)
+            if pos.y() >= RULER_H and self._design is not None:
+                row = self._row_at(pos.y())
+                if row >= 0:
+                    track_id = TRACK_ORDER[row]
+                    mute_rect, solo_rect = self._chip_rects(row)
+                    if mute_rect.contains(pos):
+                        self.trackMuteToggled.emit(track_id)
+                        event.accept()
+                    elif solo_rect.contains(pos):
+                        self.trackSoloToggled.emit(track_id)
+                        event.accept()
             return
         if pos.y() < RULER_H:
             self._begin_scrub(pos.x())

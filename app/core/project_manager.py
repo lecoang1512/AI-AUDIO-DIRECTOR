@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -342,18 +343,33 @@ class ProjectManager:
         raw = raw[start_idx:end_idx]
         if raw.size == 0:
             raise ProjectError("Không có âm thanh tại vị trí đang chọn.")
+        design = self.project.design
         if processed:
-            settings = self.project.design.voice if self.project.design is not None else voice_settings_from_profile("clean")
+            # Luôn nghe thử chuỗi xử lý giọng (kể cả khi ô "Tăng cường giọng nói
+            # bằng AI" đang tắt) để so sánh được giọng gốc với giọng đã xử lý.
+            if design is not None:
+                settings = replace(design.voice, enabled=True)
+            else:
+                settings = voice_settings_from_profile("clean", enabled=True)
             audio, report = voice_enhancer.process_dialogue(raw, sr, settings)
         else:
             audio, report = raw, {"enabled": False, "note": "Original camera audio (before voice enhancement)."}
         out = Path(out_wav) if out_wav else self._preview_dir() / f"voice_{'after' if processed else 'before'}_{int(time.time() * 1000)}.wav"
         io.write_wav(out, audio, sr, 24)
+        dialogue_enabled = bool((design.stats or {}).get("dialogue_enabled", True)) if design is not None else True
+        voice_enabled = bool(design.voice.enabled) if design is not None else False
+        used_in_mix = bool(
+            (processed and voice_enabled and dialogue_enabled)
+            or ((not processed) and (not voice_enabled) and dialogue_enabled)
+        )
         return {
             "path": str(out), "duration": len(audio) / float(sr),
             "start_seconds": round(start, 3),
             "loudness": loudness_mod.measure(audio, sr, with_true_peak=False), "report": report,
             "processed": bool(processed),
+            "voice_enabled": voice_enabled,
+            "dialogue_enabled": dialogue_enabled,
+            "used_in_mix": used_in_mix,
             "label": "Enhanced voice" if processed else "Original dialogue",
         }
 

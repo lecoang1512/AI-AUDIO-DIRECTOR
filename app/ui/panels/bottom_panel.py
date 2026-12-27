@@ -26,6 +26,8 @@ class BottomPanel(QFrame):
     previewClipRequested = Signal(str)
     seekRequested = Signal(float)
     clipEdited = Signal(str, dict)
+    trackMuteToggled = Signal(str)
+    trackSoloToggled = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -42,10 +44,11 @@ class BottomPanel(QFrame):
         title.setObjectName("PanelTitle")
         top.addWidget(title)
         self.hint = QLabel(
-            "Kéo thân clip trên timeline để dời · kéo mép clip để thu ngắn/kéo dài · "
-            "bấm clip để chọn và sửa ở panel phải · bấm hoặc kéo trên thước thời gian / đường playhead để tua video · "
-            "phím: Space phát/tạm dừng, J tua ngược, K dừng, L tốc độ 2× · "
-            "nhấp đúp một dòng trong bảng để nghe thử clip",
+            "Kéo thân clip để dời · kéo mép clip để thu ngắn/kéo dài · bấm clip để chọn và sửa ở panel phải · "
+            "bấm/kéo thước thời gian hoặc đường playhead để tua · "
+            "nút M (tắt/bật dòng) và S (nghe riêng dòng) ở cột tên track A1–A6 · "
+            "Space phát/tạm dừng · J tua ngược · K dừng · L tốc độ 2× · "
+            "nhấp đúp dòng trong bảng để nghe thử clip",
             self,
         )
         self.hint.setObjectName("Muted")
@@ -82,6 +85,8 @@ class BottomPanel(QFrame):
         self.timeline.selectionCleared.connect(self._on_timeline_cleared)
         self.timeline.seekRequested.connect(self.seekRequested.emit)
         self.timeline.clipEdited.connect(self.clipEdited.emit)
+        self.timeline.trackMuteToggled.connect(self.trackMuteToggled.emit)
+        self.timeline.trackSoloToggled.connect(self.trackSoloToggled.emit)
 
     # ------------------------------------------------------------- internal
     def _row_of(self, clip_id: str) -> int:

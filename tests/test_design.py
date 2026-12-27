@@ -261,6 +261,23 @@ class ProjectManagerFlowTests(unittest.TestCase):
             clamped = mgr2.preview_voice_audio(False, max_seconds=1.0, start_seconds=999.0)
             self.assertGreater(clamped["duration"], 0.0)
             self.assertLess(clamped["duration"], 1.0)
+            # "Nghe giọng đã xử lý" / "giọng gốc" cho biết dòng nào đang được dùng trong mix
+            mgr2.update_design_settings({"dialogue_enabled": True, "voice_enabled": True})
+            after_on = mgr2.preview_voice_audio(True, max_seconds=1.0)
+            self.assertTrue(after_on["used_in_mix"])
+            before_on = mgr2.preview_voice_audio(False, max_seconds=1.0)
+            self.assertFalse(before_on["used_in_mix"])
+            # "Nghe giọng đã xử lý" vẫn chạy chuỗi xử lý khi ô tăng cường giọng đang TẮT
+            from app.engines.sound_designer import apply_dialogue_settings
+            apply_dialogue_settings(mgr2.project, voice_enabled=False)
+            after_off = mgr2.preview_voice_audio(True, max_seconds=1.0)
+            self.assertTrue(after_off["report"]["enabled"])
+            self.assertFalse(after_off["voice_enabled"])
+            self.assertFalse(after_off["used_in_mix"])
+            before_off = mgr2.preview_voice_audio(False, max_seconds=1.0)
+            self.assertTrue(before_off["used_in_mix"])
+            self.assertAlmostEqual(after_off["loudness"]["integrated_lufs"], -16.0, delta=1.5)
+            apply_dialogue_settings(mgr2.project, voice_enabled=True)
             # in-app preview: cached WAV of the original video audio (Qt never decodes the video)
             source_wav = mgr2.preview_source_audio()
             self.assertTrue(source_wav and Path(source_wav).is_file())

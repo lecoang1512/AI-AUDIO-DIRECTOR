@@ -102,6 +102,13 @@ class RightPanel(QFrame):
         voice_row.addWidget(self.voice_before_btn)
         voice_row.addWidget(self.voice_after_btn)
         audio_layout.addLayout(voice_row)
+        self.voice_info_label = QLabel("", self.audio_group)
+        self.voice_info_label.setObjectName("Muted")
+        self.voice_info_label.setWordWrap(True)
+        self.voice_info_label.setToolTip(
+            "Kết quả nghe thử giọng gần nhất: độ lớn trước/sau khi xử lý, nền ồn, lọc ù và dòng nào (A1/A2) đang được dùng trong bản mix."
+        )
+        audio_layout.addWidget(self.voice_info_label)
         self.apply_dialogue_btn = QPushButton("Áp dụng âm thanh gốc", self.audio_group)
         self.apply_dialogue_btn.setProperty("class", "accent")
         self.apply_dialogue_btn.setToolTip("Lưu lựa chọn bật/tắt tiếng gốc, tăng cường giọng và âm lượng vào thiết kế hiện tại")
@@ -314,6 +321,10 @@ class RightPanel(QFrame):
             "fade_out": float(self.fade_out_spin.value()),
         })
 
+    def set_voice_preview_info(self, text: str) -> None:
+        """Hiển thị kết quả so sánh giọng gốc / giọng đã xử lý sau khi bấm nghe thử."""
+        self.voice_info_label.setText(text or "")
+
     # ---------------------------------------------------------- design APIs
     def current_preset_id(self) -> str:
         return str(self.preset_combo.currentData() or "youtube_education")
@@ -326,6 +337,7 @@ class RightPanel(QFrame):
                 self.dialogue_check.setChecked(True)
                 self.voice_check.setChecked(True)
                 self.dialogue_gain_spin.setValue(0.0)
+                self.voice_info_label.setText("")
                 self.mode_default_preset()
                 self._fill_mastering_spins("youtube")
                 self.design_info.setText("Chưa có thiết kế âm thanh. Hãy Analyze Video rồi bấm Generate Sound Design.")

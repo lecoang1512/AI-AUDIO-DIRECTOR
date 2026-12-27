@@ -210,6 +210,7 @@ class VideoPreview(QFrame):
         autoplay: bool = False,
         duration_ms: int | None = None,
         audio_only: bool = False,
+        start_ms: int = 0,
     ) -> None:
         """Load what should be previewed.
 
@@ -264,7 +265,10 @@ class VideoPreview(QFrame):
             self._set_message("Không giải mã được hình video — vẫn phát được âm thanh")
 
         self.set_speed(1.0)  # mỗi media mới bắt đầu ở tốc độ 1×
-        self.positionChanged.emit(0)
+        if start_ms and int(start_ms) > 0:
+            self.seek(int(start_ms))
+        else:
+            self.positionChanged.emit(0)
         self.durationChanged.emit(self._duration_ms)
         if autoplay:
             self.play()
