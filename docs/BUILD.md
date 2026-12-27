@@ -26,13 +26,19 @@ Everything here is plain Python + PyInstaller — no paid services.
    ```
 
    Pushing the tag starts the **Release** workflow (`.github/workflows/release.yml`):
-   tests → Windows build → macOS build → GitHub Release with three assets:
+   tests → Windows build (required) + macOS build (optional) → GitHub Release:
 
    | Asset | Purpose |
    |---|---|
-   | `AI-AUDIO-DIRECTOR-v0.4.0-source.zip` | source archive — used by the in-app updater |
-   | `AI-Audio-Director-Windows.zip` | Windows one-folder build — unzip, run `AI Audio Director.exe` |
-   | `AI-Audio-Director-macOS.zip` | macOS `AI Audio Director.app` bundle |
+   | `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip` | source archive — used by the in-app updater (always published) |
+   | `AI-Audio-Director-Windows.zip` | Windows one-folder build — unzip, run `AI Audio Director.exe` (always published) |
+   | `AI-Audio-Director-macOS.zip` | macOS `AI Audio Director.app` bundle — attached only when the GitHub-hosted macOS runner was available |
+
+   The **Publish GitHub Release** job depends only on the Windows build: if the
+   macOS job is queued/fails (GitHub's arm64 macOS runners often have long queues),
+   the release with the source zip + Windows zip is still published. Build the
+   macOS `.app` locally with `bash scripts/build_macos.sh` (section 2) — the source
+   installation on your Mac still uses the published `source.zip` to auto-update.
 
    Watch the run under the repository's **Actions** tab; the result appears under
    **Releases**.
@@ -82,9 +88,10 @@ Notes:
 
 ### Option A — no Windows PC needed (recommended)
 
-Push a tag (`git tag v0.4.0 && git push origin v0.4.0`) and download
+Push a tag (`git tag v0.4.1 && git push origin v0.4.1`) and download
 `AI-Audio-Director-Windows.zip` from the GitHub **Releases** page. The
-`windows-latest` runner builds it automatically.
+`windows-latest` runner builds it automatically and the release is published even
+if the optional macOS job does not get a runner.
 
 ### Option B — build on a Windows machine
 
@@ -149,9 +156,10 @@ installer. (The macOS machine that runs from source is the one that auto-updates
 1. Edit `app/version.py` (`__version__ = "0.5.0"`), `pyproject.toml`, add a
    `CHANGELOG.md` entry, commit.
 2. `git tag v0.5.0 && git push origin v0.5.0`.
-3. Wait for the **Release** workflow; the new release with the three assets
-   appears on GitHub. Apps still on 0.4.0 will offer the update on their next
-   start-up.
+3. Wait for the **Release** workflow; the new release with `source.zip` +
+   `AI-Audio-Director-Windows.zip` appears on GitHub (plus `macOS.zip` when the
+   optional macOS runner succeeded). Apps still on an older version (source
+   installation) will offer the update on their next start-up.
 
 ---
 
@@ -163,7 +171,8 @@ installer. (The macOS machine that runs from source is the one that auto-updates
 | macOS: “AI Audio Director” cannot be opened because the developer cannot be verified | right-click → Open, or `xattr -dr com.apple.quarantine "dist/AI Audio Director.app"` |
 | macOS app: FFmpeg not found | Settings → Paths & Data → `/opt/homebrew/bin/ffmpeg`, `/opt/homebrew/bin/ffprobe` |
 | Windows: “Windows protected your PC” | More info → Run anyway (unsigned build) |
-| Release workflow fails at “Build macOS app” | open the Actions log; the PyInstaller output names the missing module/plugin |
+| “Build macOS app (optional)” queued long / fails with “not acquired by Runner” | GitHub had no macOS runner free; the Release (source zip + Windows zip) is still published. Build locally with `bash scripts/build_macos.sh` |
+| Release workflow fails at “Build macOS app” with a PyInstaller error | open the Actions log; the PyInstaller output names the missing module/plugin (fix is optional for publishing) |
 | In-app update says 404 | repo is private or has no Release yet — make it public and push a `v*` tag |
 | In-app update: “Không truy cập được GitHub” | no internet / firewall; try **Help → Check for Updates…** again later |
 | After update the app reports a missing package | run `pip install -r requirements.txt` inside the project venv |

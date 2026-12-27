@@ -4,6 +4,20 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.1] - 2026-12-27
+
+### Fixed — release no longer blocked when the macOS CI runner is unavailable
+
+- **Release workflow** (`.github/workflows/release.yml`): the **Publish GitHub Release**
+  job now depends only on the Windows build (`needs: [build-windows]`), so the
+  GitHub Release (source zip + Windows zip) is published even when the optional
+  macOS build job cannot get a runner. The macOS job is marked `continue-on-error`
+  and its artifact is attached only when it exists. (First run of v0.4.0: the
+  Windows build passed, the macOS job was never assigned a runner and the release
+  was skipped.)
+- **Docs**: `docs/BUILD.md` and README describe the optional macOS CI build and the
+  local `scripts/build_macos.sh` alternative.
+
 ## [0.4.0] - 2026-12-27
 
 ### Added — GitHub packaging, release workflow and in-app updates

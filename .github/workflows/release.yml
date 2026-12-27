@@ -1,10 +1,14 @@
 name: Release
 
-# Push a tag like v0.4.0 → tests → builds Windows + macOS apps + source zip →
-# publishes a GitHub Release with three assets:
-#   AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip   (used by the in-app "Check for Updates")
-#   AI-Audio-Director-Windows.zip           (one-folder build, unzip and run the .exe)
-#   AI-Audio-Director-macOS.zip             (AI Audio Director.app)
+# Push a tag like v0.4.1 → tests → Windows build (required) + macOS build (optional)
+# → publishes a GitHub Release with:
+#   AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip   (always — used by the in-app "Check for Updates")
+#   AI-Audio-Director-Windows.zip           (always — unzip and run the .exe)
+#   AI-Audio-Director-macOS.zip             (only when the macOS runner is available)
+#
+# The Release job depends only on the Windows build, so a release is still published
+# when the macOS job could not get a GitHub-hosted macOS runner (arm64 runners often
+# queue for a long time). Build the .app locally on a Mac with scripts/build_macos.sh.
 
 on:
   push:
@@ -50,9 +54,11 @@ jobs:
           if-no-files-found: error
 
   build-macos:
-    name: Build macOS app
+    name: Build macOS app (optional)
     needs: test
     runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -70,7 +76,7 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: [build-windows, build-macos]
+    needs: [build-windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,15 +89,23 @@ jobs:
         with:
           name: AI-Audio-Director-Windows
           path: assets
-      - uses: actions/download-artifact@v4
+      - name: Download macOS artifact if the optional build succeeded
+        uses: actions/download-artifact@v4
+        continue-on-error: true
         with:
           name: AI-Audio-Director-macOS
           path: assets
+      - name: Collect release assets
+        run: |
+          mkdir -p release_assets
+          cp "AI-AUDIO-DIRECTOR-${GITHUB_REF_NAME}-source.zip" release_assets/
+          cp assets/AI-Audio-Director-Windows.zip release_assets/
+          if [ -f assets/AI-Audio-Director-macOS.zip ]; then
+            cp assets/AI-Audio-Director-macOS.zip release_assets/
+          fi
+          ls -la release_assets
       - name: Create release with assets
         uses: softprops/action-gh-release@v2
         with:
-          files: |
-            AI-AUDIO-DIRECTOR-${{ github.ref_name }}-source.zip
-            assets/AI-Audio-Director-Windows.zip
-            assets/AI-Audio-Director-macOS.zip
+          files: release_assets/*
           generate_release_notes: true
