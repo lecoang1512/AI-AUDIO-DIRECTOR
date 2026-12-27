@@ -28,6 +28,11 @@ _version_text = (ROOT / "app" / "version.py").read_text(encoding="utf-8")
 _match = re.search(r'__version__\s*=\s*"([^"]+)"', _version_text)
 APP_VERSION = _match.group(1) if _match else "0.0.0"
 
+ICON_ICO = ROOT / "assets" / "icons" / "app_icon.ico"
+ICON_ICNS = ROOT / "assets" / "icons" / "app_icon.icns"
+EXE_ICON = str(ICON_ICO) if sys.platform == "win32" and ICON_ICO.is_file() else None
+BUNDLE_ICON = str(ICON_ICNS) if sys.platform == "darwin" and ICON_ICNS.is_file() else None
+
 hiddenimports = collect_submodules("app") + [
     "PySide6.QtMultimedia",  # audio-only preview player (QMediaPlayer / QAudioOutput)
     "PySide6.QtSvg",         # SVG window icon
@@ -53,6 +58,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name=APP_NAME,
+    icon=EXE_ICON,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -78,7 +84,7 @@ if sys.platform == "darwin":
     app = BUNDLE(
         coll,
         name=f"{APP_NAME}.app",
-        icon=None,
+        icon=BUNDLE_ICON,
         bundle_identifier="com.aiaudiodirector.app",
         info_plist={
             "CFBundleName": APP_NAME,
@@ -87,5 +93,6 @@ if sys.platform == "darwin":
             "CFBundleVersion": APP_VERSION,
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
+            "LSApplicationCategoryType": "public.app-category.video",
         },
     )

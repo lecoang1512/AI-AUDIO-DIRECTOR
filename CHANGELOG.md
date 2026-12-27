@@ -4,6 +4,31 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.3] - 2026-12-27
+
+### Added — macOS .dmg installer, real app icon (macOS + Windows)
+
+- **App icon files** generated from `assets/icons/app_icon.svg`:
+  `assets/icons/app_icon.icns` (macOS, 16–1024 px PNG chunks) and
+  `assets/icons/app_icon.ico` (Windows, 16–256 px), reproducible with
+  `python scripts/make_icons.py` (ImageMagick `convert` + Pillow).
+- **PyInstaller spec** (`packaging/AI-Audio-Director.spec`): the macOS `.app`
+  bundle uses `app_icon.icns` (Finder/Dock/Mission Control icon), the Windows
+  `.exe` uses `app_icon.ico`; macOS bundle category `public.app-category.video`.
+- **macOS DMG**: `scripts/build_macos.sh` now also creates
+  `dist/AI-Audio-Director-macOS.dmg` containing `AI Audio Director.app` plus an
+  `Applications` shortcut (drag & drop install). The Release workflow uploads it
+  with the macOS artifact and attaches it to the release when the optional macOS
+  runner succeeds.
+- **Windows installer** (`packaging/windows_installer.iss`): installer icon =
+  `app_icon.ico`.
+
+### Not verified in the development sandbox
+
+- `hdiutil`/PyInstaller bundling on macOS cannot run in the Linux sandbox; the
+  icon files were verified by reading them back with Pillow (all sizes present),
+  and `scripts/build_macos.sh` was syntax-checked with `bash -n`. 104 tests pass.
+
 ## [0.4.2] - 2026-12-27
 
 ### Added — Windows installer (.exe) + easier macOS launch

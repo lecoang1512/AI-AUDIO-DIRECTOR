@@ -5,7 +5,7 @@ name: Release
 #   AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip    (always — used by the in-app "Check for Updates")
 #   AI-Audio-Director-Setup-<X.Y.Z>.exe      (always — Windows installer built with Inno Setup)
 #   AI-Audio-Director-Windows.zip            (always — portable one-folder build)
-#   AI-Audio-Director-macOS.zip              (only when the macOS runner is available)
+#   AI-Audio-Director-macOS.zip / .dmg       (only when the macOS runner is available)
 #
 # The Release job depends only on the Windows build, so a release is still published
 # when the macOS job could not get a GitHub-hosted macOS runner (arm64 runners often
@@ -81,7 +81,9 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: AI-Audio-Director-macOS
-          path: dist/AI-Audio-Director-macOS.zip
+          path: |
+            dist/AI-Audio-Director-macOS.zip
+            dist/AI-Audio-Director-macOS.dmg
           if-no-files-found: error
 
   release:
@@ -115,6 +117,9 @@ jobs:
           done
           if [ -f assets/AI-Audio-Director-macOS.zip ]; then
             cp assets/AI-Audio-Director-macOS.zip release_assets/
+          fi
+          if [ -f assets/AI-Audio-Director-macOS.dmg ]; then
+            cp assets/AI-Audio-Director-macOS.dmg release_assets/
           fi
           ls -la release_assets
       - name: Create release with assets

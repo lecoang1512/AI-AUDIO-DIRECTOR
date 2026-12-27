@@ -34,7 +34,8 @@ Everything here is plain Python + PyInstaller — no paid services.
    | `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip` | source archive — used by the in-app updater (always published) |
    | `AI-Audio-Director-Setup-<X.Y.Z>.exe` | Windows installer (Inno Setup) — double-click to install (always published) |
    | `AI-Audio-Director-Windows.zip` | Windows portable one-folder build — unzip, run `AI Audio Director.exe` (always published) |
-   | `AI-Audio-Director-macOS.zip` | macOS `AI Audio Director.app` bundle — attached only when the GitHub-hosted macOS runner was available |
+   | `AI-Audio-Director-macOS.dmg` | macOS disk image — open it and drag **AI Audio Director** into **Applications** (attached only when the GitHub-hosted macOS runner was available) |
+   | `AI-Audio-Director-macOS.zip` | same `AI Audio Director.app` as a zip (optional, when the macOS runner was available) |
 
    The **Publish GitHub Release** job depends only on the Windows build: if the
    macOS job is queued/fails (GitHub's arm64 macOS runners often have long queues),
@@ -128,24 +129,38 @@ bash scripts/build_macos.sh
 
 The script creates an isolated build environment `.venv-build`, installs
 `requirements.txt` + `requirements-build.txt` (PyInstaller) and runs
-`packaging/AI-Audio-Director.spec`. Results:
+`packaging/AI-Audio-Director.spec` (the `.app` gets `assets/icons/app_icon.icns`
+as its Finder/Dock icon and the bundle name **AI Audio Director**). Results:
 
-- `dist/AI Audio Director.app` — double-click to run
-- `dist/AI-Audio-Director-macOS.zip` — share/upload this
+- `dist/AI Audio Director.app` — double-click to run (self-contained: Python is
+  bundled inside, no `.venv` or system Python needed)
+- `dist/AI-Audio-Director-macOS.dmg` — **installer**: double-click it, drag
+  **AI Audio Director** onto the **Applications** shortcut, eject, then open the
+  app from Applications (or Spotlight)
+- `dist/AI-Audio-Director-macOS.zip` — the same `.app` zipped (share/upload)
 
-To keep a copy in Applications: `cp -R "dist/AI Audio Director.app" /Applications/`.
+Install from the DMG (what the user does):
+
+1. Double-click `AI-Audio-Director-macOS.dmg`.
+2. In the window that opens, drag **AI Audio Director** into **Applications**.
+3. Eject the disk image (⏏ in Finder sidebar), then open **Applications → AI Audio
+   Director**.
+4. If macOS says the app cannot be verified (it is not code-signed): right-click
+   the app → **Open** → **Open**, or run `xattr -dr com.apple.quarantine
+   "/Applications/AI Audio Director.app"`.
 
 Notes:
 
 - The app is **not code-signed**. On another Mac, right-click → **Open** the first
-  time (or `xattr -dr com.apple.quarantine "AI Audio Director.app"`).
+  time (or `xattr -dr com.apple.quarantine "/Applications/AI Audio Director.app"`).
 - FFmpeg is **not bundled** (`brew install ffmpeg`). If the app cannot find it
   (e.g. when started from Finder), set `/opt/homebrew/bin/ffmpeg` and
   `/opt/homebrew/bin/ffprobe` in **Settings → Paths & Data**.
 - The packaged app does **not** self-update (see section 5); it opens the release
   page when a new version is found. The source installation (`python -m app.main`,
   section 2) does self-update. To update the `.app`: `git pull` in the project
-  folder, then run `bash scripts/build_macos.sh` again.
+  folder, then run `bash scripts/build_macos.sh` again and reinstall from the new
+  DMG.
 
 ---
 
@@ -237,9 +252,9 @@ installer. (The macOS machine that runs from source is the one that auto-updates
 2. `git tag v0.5.0 && git push origin v0.5.0`.
 3. Wait for the **Release** workflow; the new release with `source.zip`,
    `AI-Audio-Director-Setup-<X.Y.Z>.exe` and `AI-Audio-Director-Windows.zip`
-   appears on GitHub (plus `macOS.zip` when the optional macOS runner succeeded).
-   Apps still on an older version (source installation) will offer the update on
-   their next start-up.
+   appears on GitHub (plus `macOS.dmg` / `macOS.zip` when the optional macOS
+   runner succeeded). Apps still on an older version (source installation) will
+   offer the update on their next start-up.
 
 ---
 
@@ -248,7 +263,8 @@ installer. (The macOS machine that runs from source is the one that auto-updates
 | Symptom | Fix |
 |---|---|
 | PyInstaller: `ModuleNotFoundError: PySide6` | run the build script (it installs `requirements.txt` + `requirements-build.txt` into `.venv-build`) |
-| macOS: “AI Audio Director” cannot be opened because the developer cannot be verified | right-click → Open, or `xattr -dr com.apple.quarantine "dist/AI Audio Director.app"` |
+| macOS: “AI Audio Director” cannot be opened because the developer cannot be verified | right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/AI Audio Director.app"` |
+| macOS DMG: app icon missing / generic icon | regenerate icons with `python scripts/make_icons.py` (needs ImageMagick + Pillow) and rebuild — `assets/icons/app_icon.icns` must exist before running `scripts/build_macos.sh` |
 | macOS app: FFmpeg not found | Settings → Paths & Data → `/opt/homebrew/bin/ffmpeg`, `/opt/homebrew/bin/ffprobe` |
 | macOS: double-clicking `scripts/run_macos.command` opens Terminal but nothing starts | run `chmod +x scripts/run_macos.command`, and make sure `.venv` exists (section 2, step 3) |
 | Windows: “Windows protected your PC” | More info → Run anyway (unsigned build/installer) |
