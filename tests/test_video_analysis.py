@@ -63,6 +63,115 @@ class FrameReaderTests(unittest.TestCase):
         self.assertFalse(FrameReader(self.tmpdir / "missing.mp4").open())
 
 
+class FFmpegFallbackTests(unittest.TestCase):
+    """FFmpeg-pipe decoder + numpy image helpers used when OpenCV video decoding fails."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory()
+        cls.tmpdir = Path(cls.tmp.name)
+        cls.video = helpers.make_video(cls.tmpdir / "fallback.mp4", scene_seconds=3.0, fps=12, width=320, height=180)
+        cls.info = probe_video(cls.video, AppConfig(home_dir=cls.tmpdir / "home"))
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_ffmpeg_frame_reader(self):
+        import numpy as np
+        from app.video.ffmpeg_frames import FFmpegFrameReader
+
+        reader = FFmpegFrameReader(self.video, ffmpeg="ffmpeg", ffprobe="ffprobe", max_width=160)
+        self.assertTrue(reader.open())
+        self.assertTrue(reader.is_open)
+        self.assertAlmostEqual(reader.fps, 12.0, delta=0.2)
+        self.assertAlmostEqual(reader.duration, 9.0, delta=0.3)
+
+        f0 = reader.frame_at_time(0.0)
+        self.assertIsNotNone(f0)
+        self.assertEqual(f0.shape, (90, 160, 3))
+        self.assertEqual(f0.dtype, np.uint8)
+        f5 = reader.frame_at_time(5.0)
+        self.assertIsNotNone(f5)
+        self.assertGreater(float(np.abs(f5.astype(np.int32) - f0.astype(np.int32)).mean()), 0.0)
+
+        # sequential playback advances the pipe; going backwards re-seeks
+        self.assertIsNotNone(reader.frame_for_time(5.2))
+        self.assertIsNotNone(reader.frame_for_time(0.5))
+        reader.close()
+        self.assertFalse(reader.is_open)
+        self.assertIsNone(reader.frame_at_time(1.0))
+        self.assertFalse(FFmpegFrameReader(self.tmpdir / "missing.mp4").open())
+
+    def test_open_video_reader_falls_back_to_ffmpeg(self):
+        from unittest import mock
+        from app.video import frame_reader
+        from app.video.ffmpeg_frames import FFmpegFrameReader
+
+        with mock.patch.object(frame_reader.FrameReader, "open", return_value=False):
+            reader = frame_reader.open_video_reader(self.video, ffmpeg="ffmpeg", ffprobe="ffprobe")
+        self.assertIsInstance(reader, FFmpegFrameReader)
+        self.assertIsNotNone(reader.frame_at_time(0.0))
+        reader.close()
+
+    def test_scene_detection_fallback_without_opencv(self):
+        from unittest import mock
+
+        with mock.patch.object(scene_detector, "_require_cv2", side_effect=scene_detector.SceneDetectionError("no cv2")):
+            cuts, motion = scene_detector.analyze_visuals(self.video, self.info)
+        self.assertEqual(len(cuts), 3)
+        self.assertAlmostEqual(cuts[0].start, 0.0, delta=0.05)
+        self.assertAlmostEqual(cuts[1].start, 3.0, delta=0.5)
+        self.assertAlmostEqual(cuts[2].end, 9.0, delta=0.2)
+        self.assertGreater(len(motion), 10)
+        self.assertTrue(all(0.0 <= p["v"] <= 1.0 for p in motion))
+
+    def test_grab_frames_and_jpeg_fallback_without_opencv(self):
+        from unittest import mock
+
+        with mock.patch.object(scene_detector, "_require_cv2", side_effect=scene_detector.SceneDetectionError("no cv2")):
+            frames = scene_detector.grab_frames(self.video, [0.5, 4.0, 7.0], fps=self.info.fps, max_width=160)
+            self.assertEqual(len(frames), 3)
+            self.assertTrue(all(frame is not None for _, frame in frames))
+            self.assertTrue(all(frame.shape[0] <= 90 and frame.shape[1] <= 160 for _, frame in frames))
+            jpeg = scene_detector.frame_jpeg_bytes(frames[0][1])
+            self.assertEqual(jpeg[:2], b"\xff\xd8")
+            thumb = self.tmpdir / "thumb_fallback.jpg"
+            self.assertTrue(scene_detector.save_thumbnail(frames[0][1], thumb))
+            self.assertTrue(thumb.is_file())
+
+    def test_features_fallback_without_opencv(self):
+        import numpy as np
+        from unittest import mock
+
+        frame = np.zeros((90, 160, 3), dtype=np.uint8)
+        frame[..., 1] = 180  # green (BGR)
+        with mock.patch.object(feat, "_require_cv2", side_effect=ImportError("no cv2")):
+            features = feat.frame_features(frame)
+        self.assertIn("green_ratio", features)
+        self.assertGreater(features["green_ratio"], 0.5)
+        self.assertIn("edge_density", features)
+
+    def test_imgproc_matches_opencv_ranges(self):
+        import numpy as np
+        from app.video import imgproc
+
+        red = np.zeros((2, 2, 3), dtype=np.uint8)
+        red[..., 2] = 255
+        green = np.zeros((2, 2, 3), dtype=np.uint8)
+        green[..., 1] = 255
+        blue = np.zeros((2, 2, 3), dtype=np.uint8)
+        blue[..., 0] = 255
+        hsv = imgproc.bgr_to_hsv(np.stack([red, green, blue], axis=0))
+        self.assertAlmostEqual(float(hsv[0, 0, 0, 0]), 0.0, delta=1.0)
+        self.assertAlmostEqual(float(hsv[1, 0, 0, 0]), 60.0, delta=1.0)
+        self.assertAlmostEqual(float(hsv[2, 0, 0, 0]), 120.0, delta=1.0)
+        self.assertEqual(float(hsv[0, 0, 0, 1]), 255.0)
+        hist = imgproc.hs_histogram(hsv)
+        self.assertEqual(hist.shape, (24 * 12,))
+        self.assertAlmostEqual(float(hist.sum()), 1.0, delta=1e-3)
+
+
 class VideoAnalysisTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

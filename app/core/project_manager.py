@@ -321,14 +321,27 @@ class ProjectManager:
             "peaks": dsp.envelope_peaks(audio, 1000),
         }
 
-    def preview_voice_audio(self, processed: bool, out_wav: Optional[Path | str] = None, max_seconds: float = 30.0) -> dict:
+    def preview_voice_audio(
+        self,
+        processed: bool,
+        out_wav: Optional[Path | str] = None,
+        max_seconds: float = 30.0,
+        start_seconds: float = 0.0,
+    ) -> dict:
         video = self.project.video
         if video is None or not video.has_audio:
             raise ProjectError("The video has no audio stream.")
         sr = 48000
         raw = io.decode_audio(video.path, sr=sr, channels=2, ffmpeg=self.config.ffmpeg)
-        limit = int(min(len(raw), max(1.0, max_seconds) * sr))
-        raw = raw[:limit]
+        total = len(raw) / float(sr)
+        start = max(0.0, float(start_seconds or 0.0))
+        if total > 0:
+            start = min(start, max(0.0, total - 0.05))
+        start_idx = int(round(start * sr))
+        end_idx = int(min(len(raw), start_idx + max(1.0, max_seconds) * sr))
+        raw = raw[start_idx:end_idx]
+        if raw.size == 0:
+            raise ProjectError("Không có âm thanh tại vị trí đang chọn.")
         if processed:
             settings = self.project.design.voice if self.project.design is not None else voice_settings_from_profile("clean")
             audio, report = voice_enhancer.process_dialogue(raw, sr, settings)
@@ -338,6 +351,7 @@ class ProjectManager:
         io.write_wav(out, audio, sr, 24)
         return {
             "path": str(out), "duration": len(audio) / float(sr),
+            "start_seconds": round(start, 3),
             "loudness": loudness_mod.measure(audio, sr, with_true_peak=False), "report": report,
             "processed": bool(processed),
             "label": "Enhanced voice" if processed else "Original dialogue",

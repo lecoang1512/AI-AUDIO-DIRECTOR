@@ -22,19 +22,31 @@ def _require_cv2():
 
 def frame_features(frame: np.ndarray) -> dict:
     """Colour / brightness / colourfulness / edge statistics for one BGR frame."""
-    cv2 = _require_cv2()
     if frame is None or getattr(frame, "size", 0) == 0:
         return {}
-    small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
-    hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
+    try:
+        cv2 = _require_cv2()
+    except Exception:  # noqa: BLE001 - packaged builds may lack OpenCV; numpy fallback below
+        cv2 = None
+    if cv2 is not None:
+        small = cv2.resize(frame, (160, 90), interpolation=cv2.INTER_AREA)
+        hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV).astype(np.float32)
+        gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Canny(gray, 80, 160)
+        edge_density = float(np.mean(edges > 0) / 2.0)
+    else:
+        from app.video import imgproc
+
+        small = imgproc.resize_bgr(frame, 160, 90)
+        hsv = imgproc.bgr_to_hsv(small).astype(np.float32)
+        gray = imgproc.bgr_to_gray(small)
+        edge_density = imgproc.edge_density(gray)
     h, s, v = hsv[..., 0], hsv[..., 1], hsv[..., 2]
     bgr = small.astype(np.float32)
     b, g, r = bgr[..., 0], bgr[..., 1], bgr[..., 2]
     rg = r - g
     yb = 0.5 * (r + g) - b
     colorfulness = float(np.sqrt(rg.std() ** 2 + yb.std() ** 2) + 0.3 * np.sqrt(rg.mean() ** 2 + yb.mean() ** 2))
-    gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
-    edges = cv2.Canny(gray, 80, 160)
     return {
         "brightness": float(v.mean() / 255.0),
         "saturation": float(s.mean() / 255.0),
@@ -44,7 +56,7 @@ def frame_features(frame: np.ndarray) -> dict:
         "warm_ratio": float(np.mean(((h < 25) | (h > 170)) & (s > 70) & (v > 60))),
         "gray_ratio": float(np.mean((s < 40) & (v > 50))),
         "dark_ratio": float(np.mean(v < 45)),
-        "edge_density": float(np.mean(edges > 0) / 2.0),
+        "edge_density": edge_density,
     }
 
 

@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from app.video.frame_reader import FrameReader
+from app.video.frame_reader import FrameReader, open_video_reader
 
 try:  # Qt Multimedia ships with PySide6; keep the UI usable if it is missing.
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -69,10 +69,14 @@ class VideoPreview(QFrame):
         self._position_ms = 0
         self._slider_down = False
         self._playing = False
+        self._speed = 1.0
         self._current_pixmap: Optional[QPixmap] = None
         self._use_wallclock = True
         self._wall_base_ms = 0
         self._clock = QElapsedTimer()
+        # Nhấp vào vùng preview → nhận focus để Space/J/K/L điều khiển phát (không
+        # gõ nhầm vào ô tìm kiếm của Audio Library).
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -100,25 +104,34 @@ class VideoPreview(QFrame):
         bar.setSpacing(8)
         self._play_btn = QPushButton("▶", controls)
         self._play_btn.setFixedWidth(38)
-        self._play_btn.setToolTip("Play / pause (Phát / tạm dừng)")
+        self._play_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._play_btn.setToolTip("Play / pause — phím Space")
         self._play_btn.clicked.connect(self.toggle)
         self._stop_btn = QPushButton("■", controls)
         self._stop_btn.setFixedWidth(34)
-        self._stop_btn.setToolTip("Stop (Dừng và về đầu)")
+        self._stop_btn.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self._stop_btn.setToolTip("Stop (Dừng và về đầu) — phím K để tạm dừng")
         self._stop_btn.clicked.connect(self.stop)
         self._slider = QSlider(Qt.Orientation.Horizontal, controls)
         self._slider.setRange(0, 0)
+        self._slider.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._slider.sliderPressed.connect(self._on_slider_pressed)
         self._slider.sliderReleased.connect(self._on_slider_released)
         self._slider.sliderMoved.connect(self._on_slider_moved)
         self._time_label = QLabel("00:00 / 00:00", controls)
         self._time_label.setObjectName("Timecode")
+        self._speed_label = QLabel("", controls)
+        self._speed_label.setObjectName("Timecode")
+        self._speed_label.setStyleSheet("color: #f5a623; font-weight: 600;")
+        self._speed_label.setToolTip("Tốc độ phát (phím L: 2×)")
+        self._speed_label.setVisible(False)
         self._mode_label = QLabel("No media", controls)
         self._mode_label.setObjectName("Muted")
         bar.addWidget(self._play_btn)
         bar.addWidget(self._stop_btn)
         bar.addWidget(self._slider, 1)
         bar.addWidget(self._time_label)
+        bar.addWidget(self._speed_label)
         bar.addWidget(self._mode_label)
         layout.addWidget(controls)
 
@@ -215,8 +228,10 @@ class VideoPreview(QFrame):
         self._position_ms = 0
 
         if self._video_path and not audio_only:
-            reader = FrameReader(self._video_path)
-            if reader.open():
+            # OpenCV first; the FFmpeg pipe reader is the fallback for packaged
+            # builds where OpenCV's video decoder is unavailable.
+            reader = open_video_reader(self._video_path, duration=(duration_ms or 0) / 1000.0)
+            if reader is not None:
                 self._reader = reader
 
         dur = int(duration_ms or 0)
@@ -248,6 +263,8 @@ class VideoPreview(QFrame):
         else:
             self._set_message("Không giải mã được hình video — vẫn phát được âm thanh")
 
+        self.set_speed(1.0)  # mỗi media mới bắt đầu ở tốc độ 1×
+        self.positionChanged.emit(0)
         self.durationChanged.emit(self._duration_ms)
         if autoplay:
             self.play()
@@ -265,22 +282,71 @@ class VideoPreview(QFrame):
         self._use_wallclock = True
         self._duration_ms = 0
         self._position_ms = 0
+        self.set_speed(1.0)
         self._slider.setRange(0, 0)
         self._slider.setValue(0)
         self._time_label.setText("00:00 / 00:00")
         self._mode_label.setText("No media")
         self._play_btn.setText("▶")
         self._set_message(EMPTY_MESSAGE)
+        self.positionChanged.emit(0)
 
     # --------------------------------------------------------------- playback
+    def mousePressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        # Nhấp vào hình/thanh điều khiển → chuyển focus về preview để phím tắt
+        # Space/J/K/L điều khiển phát, không gõ vào ô tìm kiếm thư viện.
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+        super().mousePressEvent(event)
+
+    def _take_focus(self) -> None:
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
+
+    def is_playing(self) -> bool:
+        return bool(self._playing)
+
+    def speed(self) -> float:
+        return float(self._speed)
+
+    def set_speed(self, rate: float) -> None:
+        """Đổi tốc độ phát (1.0 = bình thường, 2.0 = 2×)."""
+        rate = max(0.25, min(4.0, float(rate or 1.0)))
+        if abs(rate - self._speed) > 1e-6:
+            if self._playing and self._use_wallclock:
+                # giữ vị trí hiện tại khi đổi tốc độ trên đồng hồ tường
+                self._wall_base_ms = int(self._wall_base_ms + self._clock.elapsed() * self._speed)
+                self._clock.restart()
+            self._speed = rate
+        if self._player is not None:
+            try:
+                self._player.setPlaybackRate(self._speed)
+            except Exception:  # noqa: BLE001 - backend may not support rate changes
+                pass
+        self._update_speed_label()
+
+    def _update_speed_label(self) -> None:
+        label = self._speed_label
+        if label is None:
+            return
+        if abs(self._speed - 1.0) < 1e-6:
+            label.setVisible(False)
+            label.setText("")
+        else:
+            label.setText(f"{self._speed:g}×")
+            label.setVisible(True)
+
     def play(self) -> None:
         if not self._has_media():
             return
+        self._take_focus()
         if self._duration_ms > 0 and self._position_ms >= self._duration_ms - 40:
             self.seek(0)
         self.playbackStarted.emit()
         self._playing = True
         if self._player is not None and not self._use_wallclock:
+            try:
+                self._player.setPlaybackRate(self._speed)
+            except Exception:  # noqa: BLE001
+                pass
             self._player.play()
         else:
             self._clock.restart()
@@ -294,27 +360,52 @@ class VideoPreview(QFrame):
         self._playing = False
         self._timer.stop()
         if self._player is not None and not self._use_wallclock:
+            try:
+                ms = int(self._player.position())
+            except Exception:  # noqa: BLE001
+                ms = self._position_ms
             self._player.pause()
+            # Chốt đúng vị trí dừng để playhead trên timeline khớp với hình/tiếng
+            if ms > 0 and ms != self._position_ms:
+                self._position_ms = ms
+                if not self._slider_down:
+                    self._slider.setValue(ms)
+                self._update_time_label(ms)
+                self.positionChanged.emit(ms)
+        elif self._use_wallclock:
+            ms = int(self._wall_base_ms + self._clock.elapsed() * self._speed)
+            if self._duration_ms > 0:
+                ms = min(ms, self._duration_ms)
+            if ms != self._position_ms:
+                self._position_ms = ms
+                if not self._slider_down:
+                    self._slider.setValue(ms)
+                self._update_time_label(ms)
+                self.positionChanged.emit(ms)
         self._play_btn.setText("▶")
 
     def toggle(self) -> None:
+        self._take_focus()
         if self._playing:
             self.pause()
         else:
             self.play()
 
     def stop(self) -> None:
+        self._take_focus()
         self._playing = False
         self._timer.stop()
         if self._player is not None:
             self._player.stop()
         self._position_ms = 0
+        self.set_speed(1.0)
         if self._reader is not None:
             self._show_frame_at_ms(0)
         if not self._slider_down:
             self._slider.setValue(0)
         self._update_time_label(0)
         self._play_btn.setText("▶")
+        self.positionChanged.emit(0)
 
     def seek(self, ms: int) -> None:
         ms = max(0, int(ms))
@@ -356,7 +447,7 @@ class VideoPreview(QFrame):
         if self._player is not None and not self._use_wallclock:
             ms = int(self._player.position())
         else:
-            ms = int(self._wall_base_ms + self._clock.elapsed())
+            ms = int(self._wall_base_ms + self._clock.elapsed() * self._speed)
         if self._duration_ms > 0 and ms >= self._duration_ms:
             self._finish_playback()
             return
@@ -366,7 +457,9 @@ class VideoPreview(QFrame):
         self._update_time_label(ms)
         self.positionChanged.emit(ms)
         if self._reader is not None:
-            frame = self._reader.frame_for_time(ms / 1000.0)
+            # ở tốc độ 2× cần đọc nhiều frame hơn mỗi tick để hình không bị trễ
+            reads = max(2, int(round(2 * self._speed)) + 1)
+            frame = self._reader.frame_for_time(ms / 1000.0, max_reads=reads)
             if frame is not None:
                 self._set_frame(frame)
 
@@ -376,6 +469,7 @@ class VideoPreview(QFrame):
         if self._player is not None and not self._use_wallclock:
             self._player.pause()
         self._play_btn.setText("▶")
+        self.set_speed(1.0)
         end = self._duration_ms if self._duration_ms > 0 else self._position_ms
         self._position_ms = end
         if not self._slider_down:

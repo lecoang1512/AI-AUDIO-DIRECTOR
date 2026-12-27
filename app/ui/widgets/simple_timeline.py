@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from PySide6.QtCore import QRect, QRectF, Qt, Signal
+from PySide6.QtCore import QElapsedTimer, QRect, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
@@ -29,6 +29,8 @@ RULER_H = 22
 ROW_H = 26
 EDGE_PX = 7            # vùng bắt mép clip để kéo thu ngắn / kéo dài
 MIN_TRIM_PX = 18       # clip quá hẹp thì chỉ kéo dời, không trim
+PLAYHEAD_HIT_PX = 6    # bán kính bắt đường playhead để kéo tua
+SCRUB_INTERVAL_MS = 40 # giãn cách phát seekRequested khi kéo (tránh nghẽn giải mã frame)
 
 
 class SimpleTimeline(QWidget):
@@ -54,13 +56,17 @@ class SimpleTimeline(QWidget):
         self._drag_new_dur: Optional[float] = None
         self._drag_edit: Optional[dict] = None
         self._drag_moved = False
+        self._scrub_active = False
+        self._scrub_clock = QElapsedTimer()
         self.setFixedHeight(RULER_H + ROW_H * len(TRACK_ORDER) + 2)
         self.setMinimumWidth(420)
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(
             "Kéo thân clip để dời clip · kéo mép trái/phải để thu ngắn hoặc kéo dài · "
-            "bấm vào clip để chọn (sửa chi tiết ở panel phải) · bấm vào thước thời gian để tua video."
+            "bấm vào clip để chọn (sửa chi tiết ở panel phải) · "
+            "bấm/kéo trên thước thời gian hoặc kéo đường playhead để tua video."
         )
 
     # ------------------------------------------------------------- setters
@@ -239,11 +245,20 @@ class SimpleTimeline(QWidget):
         if event.button() != Qt.MouseButton.LeftButton:
             super().mousePressEvent(event)
             return
+        # Nhấp vào timeline → nhận focus (phím Space/J/K/L chỉ điều khiển phát khi
+        # vùng timeline/preview đang được chọn, không gõ nhầm vào ô tìm kiếm).
+        self.setFocus(Qt.FocusReason.MouseFocusReason)
         pos = event.position()
         if pos.x() < HEADER_W:
             return
         if pos.y() < RULER_H:
-            self.seekRequested.emit(float(self.x_to_time(pos.x())))
+            self._begin_scrub(pos.x())
+            event.accept()
+            return
+        # Kéo đường playhead (bất kỳ đâu trên timeline) cũng để tua
+        if abs(pos.x() - self.time_to_x(self._playhead)) <= PLAYHEAD_HIT_PX:
+            self._begin_scrub(pos.x())
+            event.accept()
             return
         clip, mode = self._hit_test(pos.x(), pos.y())
         if clip is None:
@@ -269,8 +284,24 @@ class SimpleTimeline(QWidget):
         self.update()
         event.accept()
 
+    def _begin_scrub(self, x: float) -> None:
+        self._scrub_active = True
+        self._scrub_clock.start()
+        self.seekRequested.emit(float(self.x_to_time(x)))
+
+    def _scrub_to(self, x: float) -> None:
+        if not self._scrub_active:
+            return
+        if self._scrub_clock.elapsed() >= SCRUB_INTERVAL_MS:
+            self._scrub_clock.restart()
+            self.seekRequested.emit(float(self.x_to_time(x)))
+
     def mouseMoveEvent(self, event) -> None:  # noqa: N802 - Qt override
         pos = event.position()
+        if self._scrub_active and (event.buttons() & Qt.MouseButton.LeftButton):
+            self._scrub_to(float(pos.x()))
+            event.accept()
+            return
         if self._drag_clip_id and (event.buttons() & Qt.MouseButton.LeftButton):
             dx_px = float(pos.x()) - self._drag_press_x
             if abs(dx_px) >= 2.0:
@@ -304,6 +335,11 @@ class SimpleTimeline(QWidget):
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.button() == Qt.MouseButton.LeftButton and self._scrub_active:
+            self._scrub_active = False
+            self.seekRequested.emit(float(self.x_to_time(event.position().x())))
+            event.accept()
+            return
         if event.button() == Qt.MouseButton.LeftButton and self._drag_clip_id:
             clip_id = self._drag_clip_id
             moved = self._drag_moved

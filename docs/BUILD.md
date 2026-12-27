@@ -265,6 +265,7 @@ installer. (The macOS machine that runs from source is the one that auto-updates
 | PyInstaller: `ModuleNotFoundError: PySide6` | run the build script (it installs `requirements.txt` + `requirements-build.txt` into `.venv-build`) |
 | macOS: “AI Audio Director” cannot be opened because the developer cannot be verified | right-click → Open, or `xattr -dr com.apple.quarantine "/Applications/AI Audio Director.app"` |
 | macOS DMG: app icon missing / generic icon | regenerate icons with `python scripts/make_icons.py` (needs ImageMagick + Pillow) and rebuild — `assets/icons/app_icon.icns` must exist before running `scripts/build_macos.sh` |
+| Preview: “Không giải mã được hình video — vẫn phát được âm thanh”, analysis shows 1 scene | since v0.4.4 the app automatically falls back to FFmpeg frame decoding; if both decoders fail, open **Help → Chẩn đoán giải mã video…** (report saved to `<AAD_HOME>/logs/diagnostics.txt`) and set ffmpeg/ffprobe in **Settings → Paths & Data** |
 | macOS app: FFmpeg not found | Settings → Paths & Data → `/opt/homebrew/bin/ffmpeg`, `/opt/homebrew/bin/ffprobe` |
 | macOS: double-clicking `scripts/run_macos.command` opens Terminal but nothing starts | run `chmod +x scripts/run_macos.command`, and make sure `.venv` exists (section 2, step 3) |
 | Windows: “Windows protected your PC” | More info → Run anyway (unsigned build/installer) |

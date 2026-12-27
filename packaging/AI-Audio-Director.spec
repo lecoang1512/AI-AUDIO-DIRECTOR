@@ -15,11 +15,12 @@ FFmpeg/FFprobe are NOT bundled: install FFmpeg separately (winget / brew) or set
 their paths in Settings → Paths & Data.
 """
 
+import importlib.util
 import re
 import sys
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_submodules
+from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent  # project root (this file lives in packaging/)
 APP_NAME = "AI Audio Director"
@@ -38,10 +39,30 @@ hiddenimports = collect_submodules("app") + [
     "PySide6.QtSvg",         # SVG window icon
 ]
 
+# --- OpenCV: collect every binary/data file of the cv2 package (including its
+# bundled FFmpeg libraries in cv2/.dylibs on macOS, cv2/*.dll on Windows and
+# the sibling opencv_python*.libs directory on Linux).  Without these,
+# cv2.VideoCapture cannot decode video inside the packaged app.  cv2's own Qt
+# plugins/data are skipped (PySide6 provides Qt).
+cv2_binaries = []
+cv2_hidden = []
+try:
+    _cv2_datas, cv2_binaries, cv2_hidden = collect_all("cv2")
+except Exception as _exc:  # pragma: no cover - build-time best effort
+    print("WARNING: collect_all('cv2') failed:", _exc)
+_cv2_spec = importlib.util.find_spec("cv2")
+if _cv2_spec and _cv2_spec.origin:
+    _cv2_pkg = Path(_cv2_spec.origin).parent
+    for _libs_dir in _cv2_pkg.parent.glob("opencv_python*.libs"):
+        for _lib_file in _libs_dir.rglob("*"):
+            if _lib_file.is_file():
+                cv2_binaries.append((str(_lib_file), _libs_dir.name))
+hiddenimports = hiddenimports + cv2_hidden
+
 a = Analysis(
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT)],
-    binaries=[],
+    binaries=cv2_binaries,
     datas=[(str(ROOT / "assets"), "assets")],
     hiddenimports=hiddenimports,
     hookspath=[],

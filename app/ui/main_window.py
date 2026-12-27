@@ -13,17 +13,22 @@ import sys
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QProcess, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QProcess, Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication, QKeySequence
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
+    QApplication,
     QDialog,
     QFileDialog,
     QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QSplitter,
     QStatusBar,
+    QTextEdit,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -68,6 +73,10 @@ class MainWindow(QMainWindow):
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._qc_md_text = QC_PLACEHOLDER
+        self._rewind_active = False
+        self._rewind_timer = QTimer(self)
+        self._rewind_timer.setInterval(180)
+        self._rewind_timer.timeout.connect(self._on_rewind_tick)
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         screen = QGuiApplication.primaryScreen()
@@ -89,6 +98,10 @@ class MainWindow(QMainWindow):
         self._update_provider_label()
         self._refresh_all()
         self._load_library_views()
+        # Theo dõi cú nhấp chuột toàn ứng dụng để trả focus khỏi ô nhập liệu
+        app = QApplication.instance()
+        if app is not None:
+            app.installEventFilter(self)
         # Kiểm tra cập nhật trên GitHub sau khi cửa sổ hiện ra (không chặn khởi động)
         QTimer.singleShot(2500, self._startup_update_check)
 
@@ -118,6 +131,10 @@ class MainWindow(QMainWindow):
             "Check for Updates…", lambda: self._on_check_updates(interactive=True), None,
             "Kiểm tra bản mới trên GitHub Releases và tự cập nhật (bản chạy từ mã nguồn)",
         )
+        self.act_diagnostics = self._make_action(
+            "Chẩn đoán giải mã video…", self._on_diagnostics, None,
+            "Kiểm tra OpenCV / FFmpeg có giải mã được hình video không (gửi thông tin khi báo lỗi)",
+        )
         self.act_about = self._make_action("About", self._on_about)
         self.act_quit = self._make_action("Quit", self.close, "Ctrl+Q")
 
@@ -139,6 +156,7 @@ class MainWindow(QMainWindow):
         sound_menu.addAction(self.act_render_preview)
         help_menu = bar.addMenu("&Help")
         help_menu.addAction(self.act_check_update)
+        help_menu.addAction(self.act_diagnostics)
         help_menu.addSeparator()
         help_menu.addAction(self.act_about)
 
@@ -230,6 +248,137 @@ class MainWindow(QMainWindow):
         self.right.previewClipRequested.connect(self._on_preview_clip)
         self.right.deleteClipRequested.connect(self._on_delete_clip)
         self.right.designSettingsApplyRequested.connect(self._on_design_settings_apply)
+
+    # ------------------------------------------------------- keyboard / focus
+    @staticmethod
+    def _is_text_input(widget) -> bool:
+        if widget is None:
+            return False
+        return isinstance(widget, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox))
+
+    def _is_inside_text_input(self, widget) -> bool:
+        current = widget
+        while current is not None:
+            if self._is_text_input(current):
+                return True
+            current = current.parentWidget()
+        return False
+
+    @staticmethod
+    def _accepts_click_focus(widget) -> bool:
+        if widget is None:
+            return False
+        policy = widget.focusPolicy()
+        return bool(policy & (Qt.FocusPolicy.ClickFocus | Qt.FocusPolicy.StrongFocus | Qt.FocusPolicy.WheelFocus))
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt override
+        """Nhấp chuột ra ngoài ô nhập liệu → trả focus về vùng vừa nhấp.
+
+        Phím tắt phát (Space/J/K/L) chỉ có tác dụng khi vùng timeline/preview
+        đang được chọn: nếu con trỏ còn trong ô tìm kiếm Audio Library thì gõ
+        chữ vào ô đó, còn sau khi nhấp sang timeline/preview thì phím điều
+        khiển phát.
+        """
+        if event.type() == QEvent.Type.MouseButtonPress:
+            try:
+                app = QApplication.instance()
+                if app is not None and app.activeWindow() is self:
+                    focus = app.focusWidget()
+                    if self._is_text_input(focus) and hasattr(event, "globalPosition"):
+                        clicked = app.widgetAt(event.globalPosition().toPoint())
+                        if clicked is not None and not self._is_inside_text_input(clicked):
+                            target = clicked if self._accepts_click_focus(clicked) else self.center.preview
+                            target.setFocus(Qt.FocusReason.MouseFocusReason)
+            except Exception:  # noqa: BLE001 - never break clicking
+                pass
+        return super().eventFilter(obj, event)
+
+    def keyPressEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if self._handle_playback_key(event):
+            event.accept()
+            return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.key() == Qt.Key.Key_J and not event.isAutoRepeat():
+            self._stop_rewind()
+        super().keyReleaseEvent(event)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt override
+        if event.type() == QEvent.Type.ActivationChange and not self.isActiveWindow():
+            self._stop_rewind()
+        super().changeEvent(event)
+
+    def _handle_playback_key(self, event) -> bool:
+        key = event.key()
+        preview = self.center.preview
+        if key == Qt.Key.Key_Space:
+            if event.isAutoRepeat():
+                return True
+            preview.toggle()
+            return True
+        if key == Qt.Key.Key_K:
+            if event.isAutoRepeat():
+                return True
+            if preview.duration_ms() > 0:
+                preview.pause()
+                self._set_status("Đã tạm dừng phát (K). Space: phát/tạm dừng · J: tua ngược · L: tốc độ 2×.")
+            return True
+        if key == Qt.Key.Key_L:
+            if event.isAutoRepeat():
+                return True
+            self._toggle_preview_speed()
+            return True
+        if key == Qt.Key.Key_J:
+            if event.isAutoRepeat():
+                return True
+            self._start_rewind()
+            return True
+        return False
+
+    def _toggle_preview_speed(self) -> None:
+        preview = self.center.preview
+        if preview.duration_ms() <= 0:
+            return
+        if preview.speed() >= 1.99:
+            preview.set_speed(1.0)
+            self._set_status("Tốc độ phát: 1× (bình thường).")
+            return
+        preview.set_speed(2.0)
+        if not preview.is_playing():
+            preview.play()
+        self._set_status("Tốc độ phát: 2× (bấm L lần nữa để về 1×).")
+
+    def _seek_preview_relative(self, delta_seconds: float) -> None:
+        preview = self.center.preview
+        if preview.duration_ms() <= 0:
+            return
+        target = max(0.0, (preview.position_ms() + delta_seconds * 1000.0) / 1000.0)
+        self._on_seek_requested(target)
+
+    def _start_rewind(self) -> None:
+        preview = self.center.preview
+        if preview.duration_ms() <= 0:
+            return
+        if not self._rewind_active:
+            self._rewind_active = True
+            self._seek_preview_relative(-5.0)
+            self._rewind_timer.start()
+            self._set_status("Đang tua ngược (giữ J để tua liên tục, thả ra để dừng)…")
+
+    def _on_rewind_tick(self) -> None:
+        if not self._rewind_active:
+            self._rewind_timer.stop()
+            return
+        if self.center.preview.position_ms() <= 0:
+            return
+        self._seek_preview_relative(-2.0)
+
+    def _stop_rewind(self) -> None:
+        if self._rewind_active:
+            self._rewind_active = False
+            self._rewind_timer.stop()
+            self._set_status(f"Playhead: {format_clock(self._playhead)}.")
 
     # ------------------------------------------------------------- small UI
     def _update_provider_label(self) -> None:
@@ -696,9 +845,11 @@ class MainWindow(QMainWindow):
             return
         self._audio_preview_tag = tag
         self.center.preview.pause()
+        # Nghe thử giọng bắt đầu từ vị trí playhead hiện tại trên timeline
+        start = max(0.0, float(self._playhead or 0.0))
         self._run_task(
-            "Đang chuẩn bị nghe thử giọng nói (30 giây đầu)…",
-            lambda cb: self.manager.preview_voice_audio(processed, max_seconds=30.0),
+            f"Đang chuẩn bị nghe thử giọng nói (từ {format_clock(start)}, 30 giây)…",
+            lambda cb: self.manager.preview_voice_audio(processed, max_seconds=30.0, start_seconds=start),
             self._on_voice_preview_ready,
         )
 
@@ -708,6 +859,7 @@ class MainWindow(QMainWindow):
         self.audio_preview.play(info["path"])
         loud = (info.get("loudness") or {}).get("integrated_lufs")
         report = info.get("report") or {}
+        start = float(info.get("start_seconds") or 0.0)
         detail = ""
         if info.get("processed") and report.get("enabled"):
             detail = (
@@ -715,7 +867,7 @@ class MainWindow(QMainWindow):
                 f" · nền ồn {report.get('noise_floor_before_db')} → {report.get('noise_floor_after_db')} dBFS"
             )
         self._set_status(
-            f"Đang phát thử giọng: {info.get('label')} ({loud} LUFS){detail} — "
+            f"Đang phát thử giọng: {info.get('label')} từ {format_clock(start)} ({loud} LUFS){detail} — "
             "bấm lại nút hoặc '■ Dừng phát' để dừng."
         )
 
@@ -1046,6 +1198,42 @@ class MainWindow(QMainWindow):
             return
         self._update_provider_label()
         self._set_status(f"Đã lưu cài đặt vào máy (không nằm trong repo): {saved}")
+
+    def _on_diagnostics(self) -> None:
+        """Show which video decoding backends work (OpenCV / FFmpeg) for the current video."""
+        from app.video.frame_reader import decode_diagnostics
+
+        video_path = ""
+        try:
+            video = getattr(self.manager.project, "video", None)
+            video_path = str(getattr(video, "path", "") or "")
+        except Exception:  # noqa: BLE001
+            video_path = ""
+        text = decode_diagnostics(video_path or None)
+        saved = ""
+        try:
+            log_dir = Path(self.config.log_dir)
+            log_dir.mkdir(parents=True, exist_ok=True)
+            target = log_dir / "diagnostics.txt"
+            target.write_text(text, encoding="utf-8")
+            saved = str(target)
+        except Exception:  # noqa: BLE001
+            saved = ""
+        try:
+            QGuiApplication.clipboard().setText(text)
+        except Exception:  # noqa: BLE001
+            pass
+        box = QMessageBox(self)
+        box.setWindowTitle("Chẩn đoán giải mã video")
+        box.setIcon(QMessageBox.Icon.Information)
+        box.setText(
+            "Thông tin giải mã hình video (đã copy vào bộ nhớ tạm"
+            + (f", lưu tại: {saved}" if saved else "")
+            + "). Nếu hình không hiển thị, gửi nội dung này cho người phát triển:"
+        )
+        box.setDetailedText(text)
+        box.setStandardButtons(QMessageBox.StandardButton.Ok)
+        box.exec()
 
     def _on_about(self) -> None:
         QMessageBox.about(

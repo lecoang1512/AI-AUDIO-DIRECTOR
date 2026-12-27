@@ -43,7 +43,8 @@ class BottomPanel(QFrame):
         top.addWidget(title)
         self.hint = QLabel(
             "Kéo thân clip trên timeline để dời · kéo mép clip để thu ngắn/kéo dài · "
-            "bấm clip để chọn và sửa ở panel phải · bấm thước thời gian để tua video · "
+            "bấm clip để chọn và sửa ở panel phải · bấm hoặc kéo trên thước thời gian / đường playhead để tua video · "
+            "phím: Space phát/tạm dừng, J tua ngược, K dừng, L tốc độ 2× · "
             "nhấp đúp một dòng trong bảng để nghe thử clip",
             self,
         )

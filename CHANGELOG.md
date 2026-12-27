@@ -4,6 +4,63 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.5] - 2026-12-27
+
+### Changed — playback UX: focus-scoped shortcuts, J/K/L, draggable playhead, voice preview from playhead
+
+- **Phím tắt chỉ tác động vùng đang chọn**: `MainWindow.eventFilter` trả focus khỏi ô
+  nhập liệu (ô tìm kiếm Audio Library, spin box…) khi nhấp chuột sang vùng khác;
+  `SimpleTimeline` và `VideoPreview` nhận focus khi nhấp vào. `Space` (phát/tạm
+  dừng), `J` (tua ngược), `K` (dừng), `L` (tốc độ 2×) được xử lý trong
+  `MainWindow.keyPressEvent` nên chỉ hoạt động khi focus không nằm trong ô nhập liệu.
+- **Tua ngược J**: bấm = lùi 5 giây, giữ J = lùi liên tục 2 giây mỗi 180 ms (dừng khi
+  thả phím / rời cửa sổ). **K** = tạm dừng phát. **L** = bật/tắt tốc độ 2×
+  (`QMediaPlayer.setPlaybackRate` hoặc đồng hồ tường ×2), có nhãn “2×” cạnh thời gian.
+- **Kéo thanh playhead trên timeline**: bấm/kéo trên thước thời gian hoặc kéo trực
+  tiếp đường playhead để tua liên tục (giãn cách 40 ms để không nghẽn giải mã frame).
+- **“Nghe giọng gốc” / “Nghe giọng đã xử lý”** bắt đầu từ vị trí playhead hiện tại
+  trên timeline (30 giây kể từ đó) thay vì luôn từ đầu video:
+  `ProjectManager.preview_voice_audio(start_seconds=…)`.
+- **Đồng bộ phát ↔ timeline ↔ hình**: `VideoPreview` phát `positionChanged(0)` khi
+  nạp/xoá/dừng media, `pause()` chốt đúng vị trí dừng và phát `positionChanged`;
+  `FrameReader` / `FFmpegFrameReader` nhảy thẳng tới frame hiện tại khi tụt quá
+  `max_reads` (giải mã chậm hoặc tốc độ 2×) để hình luôn khớp playhead/âm thanh.
+- Tests: 110 (test `preview_voice_audio` với `start_seconds`, cắt đúng đoạn và kẹp
+  khi vượt quá cuối video).
+
+## [0.4.4] - 2026-12-27
+
+### Fixed — packaged app could not decode video frames (OpenCV videoio missing in bundle)
+
+- **Symptom (v0.4.3 `.app`)**: preview showed “Không giải mã được hình video — vẫn phát
+  được âm thanh” and *Analyze Video* fell back to a single scene (environment
+  “chưa rõ”), although audio/ffmpeg worked. Cause: inside the PyInstaller bundle
+  OpenCV's video decoder (`cv2.VideoCapture`) could not open files (its FFmpeg
+  videoio libraries were not bundled / not loadable), while `cv2` core functions
+  still imported.
+- **FFmpeg frame-reader fallback** (`app/video/ffmpeg_frames.py`): `FFmpegFrameReader`
+  decodes frames through an `ffmpeg` subprocess (raw RGB24 pipe, fast input seek,
+  sequential playback) with the same API as `FrameReader`.
+  `app.video.frame_reader.open_video_reader()` tries OpenCV first and falls back to
+  FFmpeg; `FrameReader.open()` now also verifies that a frame really decodes and
+  records the failure reason (`last_error`).
+- **Scene analysis / frame sampling fallbacks** (`app/video/scene_detector.py`):
+  `analyze_visuals()`, `grab_frames()`, `frame_jpeg_bytes()` and `save_thumbnail()`
+  fall back to FFmpeg-pipe decoding + numpy statistics (`app/video/imgproc.py`)
+  when OpenCV videoio is unavailable — so scene cuts, motion curve, heuristic
+  features and thumbnails still work in the packaged app.
+- **`app/video/features.py`**: `frame_features()` uses numpy helpers when `cv2`
+  cannot be imported.
+- **PyInstaller spec**: `collect_all("cv2")` + sibling `opencv_python*.libs`
+  binaries are bundled explicitly (no `cv2/qt` plugins), so OpenCV's video
+  decoder should also work directly in new builds.
+- **Diagnostics**: *Help → Chẩn đoán giải mã video…* shows (and copies) OpenCV /
+  FFmpeg / reader status for the current video; also written to
+  `<AAD_HOME>/logs/diagnostics.txt`.
+- **Tests**: +6 (now 110) — FFmpeg frame reader, fallback reader selection,
+  scene detection without OpenCV, frame/JPEG/thumbnail fallback, feature fallback,
+  numpy HSV ranges.
+
 ## [0.4.3] - 2026-12-27
 
 ### Added — macOS .dmg installer, real app icon (macOS + Windows)
