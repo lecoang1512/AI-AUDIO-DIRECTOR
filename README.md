@@ -6,9 +6,9 @@ and emotions, and automatically designs, mixes, masters and exports the complete
 audio experience: background music, sound effects, ambience, enhanced dialogue,
 cinematic layers and a Premiere-ready package.
 
-> **Version 0.4.7 — alpha.** The engine, CLI, exporters and automated tests are
+> **Version 0.4.9 — alpha.** The engine, CLI, exporters and automated tests are
 > verified headless (Linux); the desktop UI has been run on macOS 14.7.1
-> (v0.2.1–v0.4.7). The GitHub Release workflow ran for the first time on v0.4.0
+> (v0.2.1–v0.4.9). The GitHub Release workflow ran for the first time on v0.4.0
 > (tests ✅, Windows build ✅, macOS runner unavailable → v0.4.1 made the macOS job
 > optional; v0.4.2 added the Inno Setup `.exe` installer; v0.4.3 added the macOS
 > `.dmg` and the app icon `.icns`/`.ico`; v0.4.4 fixed video-frame decoding in the
@@ -16,7 +16,10 @@ cinematic layers and a Premiere-ready package.
 > shortcuts, draggable playhead and voice preview from the playhead; v0.4.6 adds
 > per-track M/S toggles, automatic mix re-render after design changes and a voice
 > A/B report; v0.4.7 adds final-video export (480p–4K, bitrate slider 10–80 Mbps)
-> and a start page listing saved projects). Windows UI
+> and a start page listing saved projects; v0.4.8 adds code-synthesised SFX so
+> sound effects never depend on the library; v0.4.9 fixes M on A1/A2 (mutes/unmutes the
+> video's original voice as one group) and stops previewing the original audio before
+> the mix is rendered). Windows UI
 > run and the local PyInstaller builds (`.app`/`.dmg`/`.exe`) have not been
 > verified yet — see [Verification status](#verification-status). Nothing is
 > downloaded except GitHub release archives for the optional in-app updater; you
@@ -101,6 +104,25 @@ cinematic layers and a Premiere-ready package.
 > **bitrate slider 10–80 Mbps** — the app encodes `Final_Video/<name>_<res>_<N>Mbps.mp4`
 > (H.264 + AAC 320 kbps) from the original picture and the mastered mix.
 
+> **v0.4.8 — SFX synthesised by code from context.** When the SFX library has no
+> matching asset for a moment (scene transition, impact, UI/pop accent, suspense…)
+> the SFX designer now **synthesises the sound itself** with numpy (14 recipes:
+> whoosh/swipe/riser, impact/boom/hit, pop/click/boing/chime/glitch, thud,
+> suspense/swell) — offline, deterministic, no third-party samples. WAVs are
+> written once to `~/.ai_audio_director/generated/sfx/`, copied into the export
+> package `Assets/` and labelled as code-generated in the licensing report;
+> the library is still preferred when a matching asset exists. Toggle in
+> Settings → Paths & Data → Hiệu ứng âm thanh (SFX).
+
+> **v0.4.9 — mute the original voice properly.** **M** on A1 *or* A2 now mutes/unmutes
+> the video's original voice as one group (both A1 and A2): after Generate, A1 is
+> already muted (A2 is the enhanced voice), so pressing M on A1 used to *unmute* the raw
+> original voice — now one M press silences the voice completely, one more brings it
+> back (A2, or A1 without voice enhancement). The Properties checkbox “Dùng tiếng gốc
+> của video” stays in sync. After Generate and when reopening a saved project the
+> preview no longer loads the original camera audio: frames are shown silently while
+> the mix renders, then Play plays the mix WAV (honouring M/S).
+
 ---
 
 ## Highlights
@@ -112,7 +134,9 @@ cinematic layers and a Premiere-ready package.
   crossfades, looped beds, dialogue ducking, silence-aware skipping.
 - 💥 **AI Sound Effect Designer** — transitions, impacts, UI/motion, real-world
   actions and emotional accents with a per-preset density budget and a reason
-  for every placement.
+  for every placement; **synthesises SFX by code from the context** when the
+  library has no matching asset (whoosh, swipe, riser, impact/boom/hit, pop,
+  click, boing, chime, glitch, thud, suspense, swell — no external samples).
 - 🌲 **AI Ambient Designer** — environment-aware ambience loops (forest, city,
   office, restaurant, beach, factory, rain, night, wind…) with crossfades.
 - 🎙 **Voice enhancement** — clipping detection, high-pass, 50/60 Hz hum notch,
@@ -269,7 +293,7 @@ Full CLI reference, presets and timeline details: [docs/USAGE.md](docs/USAGE.md)
   `dist/AI-Audio-Director-macOS.dmg` (drag to Applications) and `dist/AI-Audio-Director-macOS.zip`
 - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1` →
   `dist\AI-Audio-Director-Windows.zip` and (with Inno Setup 6) `dist\AI-Audio-Director-Setup-<version>.exe`
-- **Both automatically:** push a tag (`git tag v0.4.7 && git push origin v0.4.7`) —
+- **Both automatically:** push a tag (`git tag v0.4.9 && git push origin v0.4.9`) —
   the GitHub Actions *Release* workflow tests, builds the Windows portable zip +
   Inno Setup installer and publishes a GitHub Release with
   `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip`, `AI-Audio-Director-Setup-<X.Y.Z>.exe`
@@ -376,7 +400,7 @@ Details, limitations and the UXP investigation: [docs/PREMIERE_EXPORT.md](docs/P
 | In-app updater (`app/core/updater.py`) | ✅ logic verified headless (13 tests); live GitHub round-trip not run in the sandbox | version compare, release parsing, zip-slip-safe apply, `.env`/`.venv` protection, config |
 | Importing the XML into Adobe Premiere Pro | ⚠️ not verified in an automated test | follow [docs/PREMIERE_EXPORT.md](docs/PREMIERE_EXPORT.md) and report issues |
 
-Automated tests: **116 tests** (`python -m unittest discover -s tests`), CI runs
+Automated tests: **126 tests** (`python -m unittest discover -s tests`), CI runs
 them on Ubuntu with Python 3.10 and 3.12 (`.github/workflows/ci.yml`).
 
 ---
@@ -419,4 +443,4 @@ exports or caches.
 
 - License: [MIT](LICENSE) © 2026 AI Audio Director contributors.
 - Demo assets generated by `scripts/generate_demo_assets.py`: CC0 1.0.
-- Version: **0.4.7** — see [CHANGELOG.md](CHANGELOG.md).
+- Version: **0.4.9** — see [CHANGELOG.md](CHANGELOG.md).

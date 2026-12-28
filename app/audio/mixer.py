@@ -30,6 +30,7 @@ from app.audio import dsp, io, loudness, pitch as pitch_mod, voice_enhancer
 from app.core.models import (
     STATUS_APPROVED,
     SOURCE_KIND_ASSET,
+    SOURCE_KIND_SYNTH,
     SOURCE_KIND_VIDEO_AUDIO,
     SOURCE_KIND_VIDEO_AUDIO_PROCESSED,
     AudioClip,
@@ -218,7 +219,7 @@ class AudioRenderer:
         missing = [
             f"{c.name or c.id} ({c.source_path})"
             for c in approved
-            if c.source_kind == SOURCE_KIND_ASSET and (not c.source_path or not Path(c.source_path).is_file())
+            if c.source_kind in (SOURCE_KIND_ASSET, SOURCE_KIND_SYNTH) and (not c.source_path or not Path(c.source_path).is_file())
         ]
         if missing:
             raise RenderError("Missing audio assets: " + ", ".join(missing[:6]))

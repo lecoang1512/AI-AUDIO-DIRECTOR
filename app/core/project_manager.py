@@ -228,6 +228,7 @@ class ProjectManager:
         clip.asset_id = asset.id
         clip.source_path = asset.path
         clip.name = asset.name
+        clip.source_kind = SOURCE_KIND_ASSET
         if clip.source_kind == SOURCE_KIND_ASSET:
             clip.in_point = 0.0
             if not clip.loop and asset.duration:

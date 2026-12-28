@@ -26,6 +26,13 @@ editing, regeneration and the export outputs.
 > unsaved changes). In **Export Package…** you can tick “Xuất luôn video hoàn
 > chỉnh”, choose 480p / 720p / 1080p / 1440p / 2160p (4K) and drag the bitrate
 > slider from 10 to 80 Mbps.
+>
+> **UI note (v0.4.8):** when the SFX library has no matching sound for a context
+> moment, the SFX designer **synthesises it by code** (whoosh/swipe/riser,
+> impact/boom/hit, pop/click/boing/chime/glitch, thud, suspense/swell). Synth
+> clips appear on A4/A6 named “<recipe> (tự tổng hợp)”, are cached in
+> `~/.ai_audio_director/generated/sfx/` and copied to `Assets/` on export. The
+> switch is in Settings → Paths & Data → “Hiệu ứng âm thanh (SFX)” (on by default).
 
 ## 1. Desktop application
 
@@ -50,7 +57,8 @@ Start: `python -m app.main` (optionally pass a `.aadproj` file to open it).
    *Scenes* tab and the *Report* tab. Without AI providers the analysis mode is
    `heuristic` (offline).
 3. Choose **Preset** and **Mode** in the right panel, then **Generate Sound
-   Design** (`F6`).
+   Design** (`F6`). SFX moments without a matching library asset are synthe-
+   sised by code from the context (see the v0.4.8 note above) instead of skipped.
    - *Auto mode*: all generated clips are approved.
    - *Director mode*: generated clips are `proposed` (dashed border + `?` on the
      timeline). Open the **Recommendations** tab, tick what you want and press
@@ -79,7 +87,11 @@ Start: `python -m app.main` (optionally pass a `.aadproj` file to open it).
   scrollbar.
 - **Seek**: click/drag on the ruler; clicking a scene row or the preview slider
   also seeks.
-- **Mute / Solo**: the **M** / **S** buttons in each track header.
+- **Mute / Solo**: the **M** / **S** buttons in each track header. **M** on **A1 or
+  A2** mutes/unmutes the video's original voice as a group (both tracks) — a red
+  **M** means the track is off; **S** plays only that track. After Generate (and
+  when reopening a project with a design) the preview shows frames silently until
+  the mix is rendered, then Play plays the mix WAV, never the original camera audio.
 - **Context menu** (right-click a clip): Preview clip · Split at playhead ·
   Duplicate · Replace asset… · Delete clip. `Delete` key removes the selected
   clip; double-click previews it.
@@ -219,6 +231,7 @@ high-pass frequency.
 | `~/.ai_audio_director/library.sqlite` | Audio library (metadata, tags, licence). |
 | `~/.ai_audio_director/cache/` | Analysis, AI, transcript, thumbnails, processed-dialogue and preview caches (safe to delete). |
 | `~/.ai_audio_director/logs/app.log` | Desktop application log. |
+| `~/.ai_audio_director/generated/sfx/` | SFX WAVs synthesised by code from context (48 kHz stereo 24-bit); safe to keep, regenerated if deleted and SFX are generated again. |
 | `<out>/<name>_Premiere_Package/` | Export package (see `docs/PREMIERE_EXPORT.md`). |
 
 The export package contains: `Final_Mix/<name>_final_mix.wav`,

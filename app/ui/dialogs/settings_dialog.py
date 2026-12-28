@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -110,6 +112,22 @@ class SettingsDialog(QDialog):
             read_only.setReadOnly(True)
             paths_form.addRow(label, read_only)
 
+        sfx_group = QGroupBox("Hiệu ứng âm thanh (SFX)", paths_tab)
+        sfx_form = QFormLayout(sfx_group)
+        self.synth_sfx_check = QCheckBox("Tự tổng hợp SFX bằng code theo ngữ cảnh khi thư viện không có âm phù hợp", sfx_group)
+        self.synth_sfx_check.setChecked(True)
+        sfx_note = QLabel(
+            "Khi bật: khoảnh khắc cần hiệu ứng (chuyển cảnh, impact, nhấn mạnh…) mà thư viện SFX không có âm khớp sẽ được app "
+            "tự tổng hợp bằng code (whoosh, swipe, riser, impact/boom, pop, chime, thud, hồi hộp…) và lưu ở "
+            f"{Path(config.home_dir) / 'generated' / 'sfx'}. Tắt để chỉ dùng thư viện như trước.",
+            sfx_group,
+        )
+        sfx_note.setObjectName("Muted")
+        sfx_note.setWordWrap(True)
+        sfx_form.addRow("", self.synth_sfx_check)
+        sfx_form.addRow(sfx_note)
+        paths_form.addRow(sfx_group)
+
         update_group = QGroupBox("Cập nhật từ GitHub (tự cập nhật trong app)", paths_tab)
         update_form = QFormLayout(update_group)
         self.update_repo_edit = QLineEdit(update_group)
@@ -155,6 +173,7 @@ class SettingsDialog(QDialog):
         self.ffprobe_edit.setText(self.config.ffprobe)
         self.update_repo_edit.setText(self.config.update_repo)
         self.auto_update_check.setChecked(bool(self.config.auto_check_updates))
+        self.synth_sfx_check.setChecked(bool(getattr(self.config, "synth_sfx", True)))
         for key in self._provider_widgets:
             self._refresh_status(key)
 
@@ -187,3 +206,4 @@ class SettingsDialog(QDialog):
         self.config.ffprobe = self.ffprobe_edit.text().strip() or "ffprobe"
         self.config.update_repo = self.update_repo_edit.text().strip()
         self.config.auto_check_updates = bool(self.auto_update_check.isChecked())
+        self.config.synth_sfx = bool(self.synth_sfx_check.isChecked())

@@ -46,7 +46,7 @@ class BottomPanel(QFrame):
         self.hint = QLabel(
             "Kéo thân clip để dời · kéo mép clip để thu ngắn/kéo dài · bấm clip để chọn và sửa ở panel phải · "
             "bấm/kéo thước thời gian hoặc đường playhead để tua · "
-            "nút M (tắt/bật dòng) và S (nghe riêng dòng) ở cột tên track A1–A6 · "
+            "nút M (tắt/bật dòng; M ở A1/A2 = tắt/bật tiếng gốc video) và S (nghe riêng dòng) ở cột tên track A1–A6 · "
             "Space phát/tạm dừng · J tua ngược · K dừng · L tốc độ 2× · "
             "nhấp đúp dòng trong bảng để nghe thử clip",
             self,

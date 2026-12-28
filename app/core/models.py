@@ -36,6 +36,7 @@ STATUS_REJECTED = "rejected"
 SOURCE_KIND_ASSET = "asset"
 SOURCE_KIND_VIDEO_AUDIO = "video_audio"
 SOURCE_KIND_VIDEO_AUDIO_PROCESSED = "video_audio_processed"
+SOURCE_KIND_SYNTH = "synth"  # SFX synthesised by code (app/audio/sfx_synth.py)
 
 EMOTIONS = [
     "happy", "sad", "exciting", "suspenseful", "dramatic", "funny",

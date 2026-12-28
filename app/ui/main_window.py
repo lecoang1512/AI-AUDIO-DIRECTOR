@@ -461,6 +461,28 @@ class MainWindow(QMainWindow):
         else:
             self.center.preview.clear()
 
+    def _load_video_pending_mix(self) -> None:
+        """Hiện khung hình video không tiếng trong lúc bản mix đang được render.
+
+        Sau Generate / khi mở lại dự án đã có thiết kế, preview không phát âm
+        thanh gốc của video nữa: chờ render xong bản mix thì nút Play phát đúng
+        WAV bản mix (tôn trọng M/S).
+        """
+        video = self.manager.project.video
+        if video is not None and Path(video.path).is_file():
+            self.center.preview.load(
+                video.path,
+                audio_path=None,
+                label="Đang render bản mix — nút Play sẽ phát bản mix khi xong",
+                duration_ms=int(round(float(video.duration or 0.0) * 1000)),
+            )
+        else:
+            self.center.preview.clear()
+
+    @staticmethod
+    def _has_approved_clips(design) -> bool:
+        return design is not None and any(c.enabled and c.status == "approved" for c in design.clips)
+
     # ---------------------------------------------------------------- refresh
     def _refresh_after_design_change(self) -> None:
         project = self.manager.project
@@ -640,12 +662,20 @@ class MainWindow(QMainWindow):
         self._selected_clip_id = ""
         self._playhead = 0.0
         self._invalidate_preview()
-        self._load_original_video()
+        has_design = self._has_approved_clips(self.manager.project.design)
+        if has_design:
+            self._load_video_pending_mix()
+        else:
+            self._load_original_video()
         self.bottom.set_playhead(0.0)
         self._refresh_all()
         self._enter_editor()
         self._remember_project(path)
-        self._set_status(f"Đã mở project: {Path(path).name}")
+        if has_design:
+            self._set_status(f"Đã mở project: {Path(path).name} — đang render bản mix để nghe thử…")
+            self._schedule_preview_render()
+        else:
+            self._set_status(f"Đã mở project: {Path(path).name}")
 
     def _on_save(self) -> bool:
         if self.manager.file_path is None:
@@ -738,7 +768,7 @@ class MainWindow(QMainWindow):
     def _on_design_generated(self, design) -> None:
         self._selected_clip_id = ""
         self._invalidate_preview()
-        self._load_original_video()
+        self._load_video_pending_mix()
         self._refresh_all()
         self.center.tabs.setCurrentIndex(1)
         stats = design.stats or {}
@@ -882,10 +912,19 @@ class MainWindow(QMainWindow):
 
     # ---------------------------------------------------- track mute / solo
     def _on_track_mute_toggled(self, track_id: str) -> None:
-        """Nút M trên timeline: tắt/bật một dòng A1–A6 trong bản mix."""
+        """Nút M trên timeline: tắt/bật một dòng A1–A6 trong bản mix.
+
+        Riêng A1 (giọng gốc) và A2 (giọng đã xử lý) là hai phiên bản của cùng một
+        nguồn tiếng video: bấm M ở một trong hai dòng = tắt/bật **tiếng gốc của
+        video** (cả A1 + A2 cùng tắt hoặc bật lại theo cài đặt tăng cường giọng).
+        Nhờ vậy bấm M ở A1 khi A1 đang tắt sẵn (vì A2 đang phát) sẽ không vô tình
+        bật lại giọng gốc chưa xử lý.
+        """
         design = self.manager.project.design
         track = find_track(design, track_id)
         if track is None:
+            return
+        if track_id in ("A1", "A2") and self._toggle_dialogue_voice_mute(design):
             return
         track.muted = not track.muted
         self.manager.dirty = True
@@ -894,6 +933,35 @@ class MainWindow(QMainWindow):
         hint = " — bản mix giờ chỉ còn các dòng đang bật." if track.muted else "."
         self._set_status(f"Dòng {track_id} ({track_vi(track_id)}): {state}{hint} Đang render lại bản nghe thử…")
         self._schedule_preview_render()
+
+    def _toggle_dialogue_voice_mute(self, design) -> bool:
+        """Tắt/bật tiếng gốc của video (A1 + A2) như một nhóm. Trả về True nếu đã xử lý."""
+        a1 = find_track(design, "A1")
+        a2 = find_track(design, "A2")
+        if a1 is None or a2 is None:
+            return False
+        both_muted = bool(a1.muted) and bool(a2.muted)
+        turn_on = both_muted
+        try:
+            self.manager.update_design_settings({"dialogue_enabled": turn_on})
+        except ProjectError as exc:
+            QMessageBox.warning(self, APP_NAME, str(exc))
+            return True
+        self.manager.dirty = True
+        self._refresh_after_design_change()
+        if turn_on:
+            active = "A2 (giọng đã xử lý)" if design.voice.enabled else "A1 (giọng gốc)"
+            self._set_status(
+                f"Đã BẬT tiếng gốc của video — dòng {active} đang phát. "
+                "Bấm M ở A1 hoặc A2 lần nữa để tắt hẳn tiếng gốc. Đang render lại bản nghe thử…"
+            )
+        else:
+            self._set_status(
+                "Đã TẮT tiếng gốc của video (cả A1 và A2) — bản mix chỉ còn nhạc A3, hiệu ứng A4, "
+                "môi trường A5, lớp điện ảnh A6. Bấm M ở A1/A2 lần nữa để bật lại. Đang render lại bản nghe thử…"
+            )
+        self._schedule_preview_render()
+        return True
 
     def _on_track_solo_toggled(self, track_id: str) -> None:
         """Nút S trên timeline: chỉ nghe riêng dòng này (bỏ S để nghe lại toàn bộ)."""

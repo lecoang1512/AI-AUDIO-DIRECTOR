@@ -11,26 +11,36 @@ Spots sound-effect moments from several sources, in priority order:
 
 Candidates are budgeted by ``max_sfx_per_minute``, de-duplicated in time and
 matched against the user's SFX library through lexical-semantic search.  If no
-suitable asset exists the candidate is skipped - the engine never invents
-sounds or downloads copyrighted material.
+suitable asset exists and synthesis is allowed (``allow_synth``), the SFX is
+**synthesised by code from the context** — category + keywords + intensity + time
+pick a recipe and a deterministic seed (``app.audio.sfx_synth``), so SFX never
+depend on what is in the library.  Nothing is downloaded and no copyrighted
+material is used.  When synthesis is disabled the candidate is skipped as before.
 """
 
 from __future__ import annotations
 
+import logging
 import math
+from pathlib import Path
 from typing import Any, Optional
 
-from app.audio import taxonomy
+import numpy as np
+
+from app.audio import sfx_synth, taxonomy
 from app.audio.library import AudioLibrary
 from app.core.models import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
     SOURCE_KIND_ASSET,
+    SOURCE_KIND_SYNTH,
     AnalysisResult,
     AudioClip,
 )
 from app.core.labels_vi import env_vi, moment_type_vi
 from app.core.util import clamp
+
+logger = logging.getLogger(__name__)
 
 CATEGORY_QUERIES: dict[str, list[str]] = {
     "transitions": ["whoosh", "swipe", "transition"],
@@ -77,6 +87,54 @@ def _in_range(t: float, range_: Optional[tuple[float, float]]) -> bool:
     return float(range_[0]) - 0.01 <= t <= float(range_[1]) + 0.01
 
 
+def _resolve_synth_dir(library: AudioLibrary, override: Optional[Path | str]) -> Path:
+    if override:
+        return Path(override)
+    config = getattr(library, "config", None)
+    home = getattr(config, "home_dir", None) if config is not None else None
+    db = getattr(library, "db_path", None)
+    return sfx_synth.synth_dir_for(home, Path(db).parent if db else None)
+
+
+def _make_synth_asset(cand: dict[str, Any], category: str, variant: int, synth_dir: Path) -> Optional[dict[str, Any]]:
+    """Synthesise a context-matched SFX. Returns id/path/name/duration, or None on failure."""
+    keywords = [str(k) for k in (cand.get("keywords") or [])]
+    recipe = sfx_synth.choose_recipe(category, keywords)
+    try:
+        t = float(cand.get("time", 0.0))
+        intensity = clamp(float(cand.get("intensity", 0.5)), 0.0, 1.0)
+    except (TypeError, ValueError):
+        t, intensity = 0.0, 0.5
+    base = [category, ",".join(keywords), f"{t:.2f}", int(variant), int(round(intensity * 10)), sfx_synth.SYNTH_VERSION]
+    # deterministic variety: some generic transition spots get the faster "swipe" instead of "whoosh"
+    if recipe in ("whoosh", "swipe") and "riser" not in " ".join(keywords).lower():
+        picker = sfx_synth.seed_for(["variant", recipe] + base)
+        if float(np.random.default_rng(picker).random()) < 0.35:
+            recipe = "swipe" if recipe == "whoosh" else "whoosh"
+    seed = sfx_synth.seed_for([recipe] + base)
+    max_duration = None
+    if cand.get("end_at") is not None:
+        end_at = float(cand["end_at"])
+        if end_at < 0.25:
+            return None
+        max_duration = min(end_at, 3.0)
+    try:
+        path, duration = sfx_synth.ensure_sfx_file(
+            synth_dir, recipe, seed, duration=max_duration, intensity=intensity,
+        )
+    except Exception:  # noqa: BLE001 - a failed synthesis must never break the design
+        logger.warning("Could not synthesise SFX recipe=%s at %.2fs", recipe, t, exc_info=True)
+        return None
+    label = sfx_synth.RECIPE_LABELS.get(recipe, recipe)
+    return {
+        "id": f"synth:{recipe}:{seed:08x}",
+        "path": str(path),
+        "label": label,
+        "name": f"{label} (tự tổng hợp)",
+        "duration": float(duration),
+    }
+
+
 def plan_sfx(
     analysis: AnalysisResult,
     preset: dict,
@@ -86,6 +144,8 @@ def plan_sfx(
     range_: Optional[tuple[float, float]] = None,
     exclude_assets: Optional[set[str]] = None,
     mode: str = "auto",
+    allow_synth: bool = True,
+    synth_dir: Optional[Path | str] = None,
 ) -> tuple[list[AudioClip], list[str]]:
     clips: list[AudioClip] = []
     notes: list[str] = []
@@ -222,6 +282,8 @@ def plan_sfx(
     accepted_starts: list[float] = []
     used_assets: set[str] = set()
     missing_categories: set[str] = set()
+    synth_folder = _resolve_synth_dir(library, synth_dir) if allow_synth else None
+    synth_count = 0
 
     for cand in sorted(candidates, key=lambda c: -float(c["score"])):
         if len(accepted_starts) >= max_total:
@@ -239,15 +301,27 @@ def plan_sfx(
             filtered = [h for h in hits if h.asset.id not in exclude]
             if filtered:
                 hits = filtered
-        if not hits:
+        synth_asset: Optional[dict[str, Any]] = None
+        if not hits and synth_folder is not None:
+            synth_asset = _make_synth_asset(cand, category, variant, synth_folder)
+        if not hits and synth_asset is None:
             if category and category not in missing_categories:
                 missing_categories.add(category)
                 notes.append(f"Thư viện thiếu âm thanh hiệu ứng nhóm '{category}' — đã bỏ qua một vài đề xuất.")
             continue
-        hits = sorted(hits, key=lambda h: (1 if h.asset.id in used_assets else 0, -h.score, h.asset.name.lower()))
-        pick = hits[int(variant) % min(len(hits), 4)] if variant else hits[0]
-        asset = pick.asset
-        asset_duration = max(0.1, float(asset.duration or 0.0) or 0.5)
+        if synth_asset is not None:
+            asset_id: Optional[str] = None
+            asset_path = str(synth_asset["path"])
+            asset_name = str(synth_asset["name"])
+            asset_duration = max(0.1, float(synth_asset["duration"]))
+        else:
+            hits = sorted(hits, key=lambda h: (1 if h.asset.id in used_assets else 0, -h.score, h.asset.name.lower()))
+            pick = hits[int(variant) % min(len(hits), 4)] if variant else hits[0]
+            asset = pick.asset
+            asset_id = asset.id
+            asset_path = asset.path
+            asset_name = asset.name
+            asset_duration = max(0.1, float(asset.duration or 0.0) or 0.5)
         if cand.get("end_at") is not None:
             start = max(0.0, float(cand["end_at"]) - asset_duration)
         else:
@@ -271,17 +345,29 @@ def plan_sfx(
             fade_in, fade_out = min(0.06, duration * 0.25), min(0.25, duration * 0.4)
         else:
             fade_in, fade_out = 0.01, min(0.08, duration * 0.35)
+        reason = str(cand["reason"])
+        if synth_asset is not None:
+            reason = f"{reason} · SFX tự tổng hợp bằng code theo ngữ cảnh ({synth_asset.get('label', asset_name)})."
         clip = AudioClip(
-            track=cand["track"], asset_id=asset.id, source_path=asset.path, name=asset.name,
+            track=cand["track"], asset_id=asset_id, source_path=asset_path, name=asset_name,
             start=round(start, 3), duration=round(duration, 3), gain_db=round(float(gain), 1),
             fade_in=round(fade_in, 3), fade_out=round(fade_out, 3),
-            intensity=round(intensity, 2), reason=cand["reason"],
+            intensity=round(intensity, 2), reason=reason,
             role="cinematic" if layer else "sfx", sfx_category=category,
-            source_kind=SOURCE_KIND_ASSET, status=status,
+            source_kind=SOURCE_KIND_SYNTH if synth_asset is not None else SOURCE_KIND_ASSET, status=status,
         )
         clips.append(clip)
         accepted_starts.append(start)
-        used_assets.add(asset.id)
+        if synth_asset is not None:
+            synth_count += 1
+            used_assets.add(str(synth_asset["id"]))
+        else:
+            used_assets.add(str(asset_id))
 
+    if synth_count:
+        notes.append(
+            f"Đã tự tổng hợp {synth_count} hiệu ứng âm thanh (SFX) bằng code theo ngữ cảnh "
+            "(thư viện không có âm phù hợp để dùng)."
+        )
     clips.sort(key=lambda c: c.start)
     return clips, notes

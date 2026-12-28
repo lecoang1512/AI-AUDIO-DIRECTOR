@@ -17,6 +17,7 @@ import numpy as np
 from app.audio import io
 from app.core.models import (
     SOURCE_KIND_ASSET,
+    SOURCE_KIND_SYNTH,
     SOURCE_KIND_VIDEO_AUDIO,
     SOURCE_KIND_VIDEO_AUDIO_PROCESSED,
     Project,
@@ -163,7 +164,7 @@ def run_quality_control(project: Project, render: Any = None, config: Any = None
     for clip in design.clips:
         if clip.id not in approved_ids:
             continue
-        if clip.source_kind == SOURCE_KIND_ASSET and (not clip.source_path or not Path(clip.source_path).is_file()):
+        if clip.source_kind in (SOURCE_KIND_ASSET, SOURCE_KIND_SYNTH) and (not clip.source_path or not Path(clip.source_path).is_file()):
             issues.append(QCIssue(
                 "error", "missing_asset", f"Thiếu file âm thanh cho clip '{clip.name or clip.id}': {clip.source_path}",
                 time=clip.start, suggestion="Thay/thêm lại asset vào thư viện hoặc xoá clip này.",

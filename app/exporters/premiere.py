@@ -33,6 +33,7 @@ from xml.sax.saxutils import escape as xml_escape
 from app.audio import io
 from app.core.models import (
     SOURCE_KIND_ASSET,
+    SOURCE_KIND_SYNTH,
     STATUS_APPROVED,
     TRACK_NAMES,
     TRACK_ORDER,
@@ -367,23 +368,31 @@ def export_package(
     if options.include_assets:
         run_with_progress(progress, 35, "Copying source assets and automation…")
         used: dict[str, str] = {}
+        synth_sources: set[str] = set()
         for clip in active_clips(design):
-            if clip.source_kind == SOURCE_KIND_ASSET and clip.source_path and Path(clip.source_path).is_file():
+            if clip.source_kind in (SOURCE_KIND_ASSET, SOURCE_KIND_SYNTH) and clip.source_path and Path(clip.source_path).is_file():
                 used.setdefault(clip.source_path, clip.name)
+                if clip.source_kind == SOURCE_KIND_SYNTH:
+                    synth_sources.add(clip.source_path)
         for index, (src, display_name) in enumerate(sorted(used.items()), start=1):
             suffix = Path(src).suffix.lower() or ".wav"
             dest = package / "Assets" / f"{index:02d}_{safe_filename(Path(src).stem, f'asset_{index}')}{suffix}"
             shutil.copy2(src, dest)
             manifest.add(dest, "asset", package)
             asset = None
-            if library is not None:
+            if library is not None and src not in synth_sources:
                 try:
                     asset = library.get_by_path(src)
                 except Exception:
                     asset = None
+            if src in synth_sources:
+                license_text, attribution_text = "Tự tổng hợp bằng code (AI Audio Director) — không dùng tác phẩm bên thứ ba", "AI Audio Director"
+            else:
+                license_text = getattr(asset, "license", "") or ""
+                attribution_text = getattr(asset, "attribution", "") or ""
             used_meta[src] = {
                 "file": dest.name, "name": display_name,
-                "license": getattr(asset, "license", "") or "", "attribution": getattr(asset, "attribution", "") or "",
+                "license": license_text, "attribution": attribution_text,
                 "original_path": src,
             }
         manifest.counts["assets_copied"] = len(used)

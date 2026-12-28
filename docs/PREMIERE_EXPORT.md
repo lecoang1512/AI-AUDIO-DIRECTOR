@@ -14,7 +14,7 @@ optionally, a `.zip` archive.
 | `Stems/A2_voice_processed.wav` | Voice-enhanced dialogue bus (when voice enhancement is on). |
 | `Stems/A3_music.wav`, `A4_sfx.wav`, `A5_ambient.wav`, `A6_cinematic.wav` | Per-track stems (only tracks with content). |
 | `Stems/Dialogue_active_mix.wav` | Sum of the audible dialogue tracks (A1 or A2, respecting mute/solo). |
-| `Assets/NN_<original name>` | Copies of the source audio assets used in the design (your originals are untouched). |
+| `Assets/NN_<original name>` | Copies of the source audio assets used in the design, including SFX synthesised by code (`sfx_<recipe>_<seed>.wav`, licence “Tự tổng hợp bằng code”) — your originals are untouched. |
 | `Timeline/<name>_premiere_timeline.xml` | FCP7 XML (xmeml v4) sequence: original video + one audio track per stem, all aligned at 00:00:00:00. |
 | `Automation/A1…A6_volume_automation.csv` | Informational volume-automation points per track (`time_seconds,gain_db`, header comments with track gain/mute/solo). |
 | `Automation/ducking_settings.json` | Ducking parameters (music/ambient/SFX/cinematic dB, threshold, attack, release). |

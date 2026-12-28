@@ -4,6 +4,68 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.4.9] - 2026-12-28
+
+### Fixed — nút M ở A1/A2 tắt/bật tiếng gốc video như một nhóm; sau Generate không phát nhầm âm thanh gốc
+
+- **Nút M ở A1 hoặc A2 = tắt/bật tiếng gốc của video (cả hai dòng)**: trước đây
+  sau Generate, dòng A1 đã tắt sẵn (vì đang dùng giọng đã xử lý A2); bấm M ở A1
+  lại *bật ngược* giọng gốc chưa xử lý → nghe thấy tiếng gốc của video dù tưởng
+  đã tắt. Giờ bấm M ở một trong hai dòng:
+  - đang có tiếng → tắt cả A1 + A2 (`dialogue_enabled=False`), bản mix chỉ còn
+    nhạc A3, hiệu ứng A4, môi trường A5, lớp điện ảnh A6;
+  - đang tắt cả hai → bật lại tiếng gốc (A2 nếu bật tăng cường giọng, ngược lại A1).
+  Ô “Dùng tiếng gốc của video” trong Properties luôn khớp; trạng thái lưu trong
+  `.aadproj` (`design.stats.dialogue_enabled` + `track.muted`).
+- **Sau Generate Sound Design không còn phát nhầm âm thanh gốc**: preview chuyển
+  sang khung hình không tiếng “Đang render bản mix…” (trước đây nạp bản WAV âm
+  thanh gốc của video, bấm Play ngay trong lúc render sẽ nghe tiếng gốc); khi
+  render xong, nút Play phát bản mix WAV (tôn trọng M/S).
+- **Mở lại dự án đã có thiết kế**: tự render và phát bản mix thay vì nạp âm thanh
+  gốc của video (trước đây phải bấm Render Preview mới nghe được bản mix).
+- Hint dưới timeline ghi rõ “M ở A1/A2 = tắt/bật tiếng gốc video”.
+- Kiểm thử: +1 test (nhóm mute A1/A2: mặc định A2 phát/A1 tắt → tắt nhóm thì
+  `active_stems` không còn A1/A2 nhưng vẫn có A3–A6 → bật lại thì A2 phát, A1 vẫn
+  tắt) → tổng **126 test**.
+
+## [0.4.8] - 2026-12-28
+
+### Added — SFX tự tổng hợp bằng code theo ngữ cảnh (không phụ thuộc thư viện)
+
+- **SFX không còn phụ thuộc vào thư viện**: khi Generate Sound Design (hoặc
+  Regenerate Section A4/A6) gặp một khoảnh khắc cần hiệu ứng (chuyển cảnh, impact,
+  nhấn mạnh cảm xúc, ui/pop, motion peak, cinematic key moment…) mà thư viện SFX
+  không có âm phù hợp, engine **tự tổng hợp SFX bằng code** từ ngữ cảnh (nhóm +
+  từ khoá + cường độ + thời điểm → recipe + seed cố định) thay vì bỏ qua đề xuất.
+  Thư viện vẫn được ưu tiên khi có âm khớp.
+- 14 recipe tổng hợp thuần numpy (`app/audio/sfx_synth.py`): whoosh, swipe, riser
+  (chuyển cảnh); impact, boom, hit (va chạm); pop, click, boing, chime, glitch
+  (UI/hài/thông báo); thud (bước chân/đồ vật); suspense, swell (cảm xúc). Tất cả
+  offline, 48 kHz stereo 24-bit, peak −3 dBFS, không dùng mẫu/âm thanh bên thứ ba
+  (không vấn đề bản quyền).
+- File tổng hợp được ghi một lần vào
+  `~/.ai_audio_director/generated/sfx/sfx_<recipe>_<seed>.wav` và dùng lại (cùng
+  ngữ cảnh → cùng âm thanh; không ghi lại mỗi lần Generate). Clip nằm trên A4/A6
+  với `source_kind="synth"`, tên "<recipe> (tự tổng hợp)", lý do ghi rõ
+  "SFX tự tổng hợp bằng code theo ngữ cảnh (…)".
+- Hòa trộn / QC / xuất gói: mixer và QC kiểm tra file SFX tổng hợp như asset
+  thường; gói xuất chép file tổng hợp vào `Assets/`; `assets_licensing.json` và
+  báo cáo (mục 7 "Âm thanh & bản quyền") ghi giấy phép "Tự tổng hợp bằng code —
+  không dùng tác phẩm bên thứ ba".
+- Thống kê thiết kế có `synth_sfx_clips`; ghi chú đạo diễn âm thanh báo số SFX đã
+  tổng hợp.
+- **Settings → Paths & Data → "Hiệu ứng âm thanh (SFX)"**: bật/tắt ô "Tự tổng hợp
+  SFX bằng code theo ngữ cảnh khi thư viện không có âm phù hợp" (mặc định bật; lưu
+  `config.json` → `synth_sfx`; biến môi trường `AAD_SYNTH_SFX=0` để tắt). Khi tắt,
+  hành vi cũ trở lại (bỏ qua đề xuất + ghi chú thiếu âm).
+- Kiểm thử: +9 test (8 test `tests/test_sfx_synth.py`: chọn recipe theo ngữ cảnh,
+  mọi recipe render sạch — finite, peak −3 dBFS, không DC, không click đầu/cuối,
+  đúng dải thời lượng; âm trầm/cao đúng họ; tất định theo seed; ghi/reuse WAV
+  48 kHz stereo 24-bit; đường dẫn thư mục; + 1 test tích hợp trong `test_design`:
+  thư viện rỗng → SFX A4 tổng hợp → render → QC PASS → gói xuất có file trong
+  `Assets/` + giấy phép tổng hợp; test thư viện rỗng cũ được cập nhật). Tổng
+  **125 test**.
+
 ## [0.4.7] - 2026-12-27
 
 ### Added — xuất video hoàn chỉnh (480p–4K, 10–80 Mbps) + trang mở đầu với dự án đã lưu

@@ -13,6 +13,7 @@ from app.audio.library import AudioLibrary
 from app.core.config import AppConfig
 from app.core.models import (
     SOURCE_KIND_ASSET,
+    SOURCE_KIND_SYNTH,
     SOURCE_KIND_VIDEO_AUDIO,
     AudioClip,
     find_clip,
@@ -54,7 +55,7 @@ class DesignTests(unittest.TestCase):
             for clip in design.clips:
                 self.assertGreater(clip.duration, 0.0)
                 self.assertGreaterEqual(clip.start, 0.0)
-                if clip.source_kind == SOURCE_KIND_ASSET:
+                if clip.source_kind in (SOURCE_KIND_ASSET, SOURCE_KIND_SYNTH):
                     self.assertTrue(Path(clip.source_path).is_file())
                     self.assertTrue(clip.reason, preset_id)
             self.assertIsNotNone(design.master.target_lufs)
@@ -120,14 +121,78 @@ class DesignTests(unittest.TestCase):
         self.assertEqual(len([c for c in design.clips if c.track == "A3"]), 3)
         self.assertEqual(design.stats.get("last_regenerated_tracks"), ["A3"])
 
-    def test_empty_library_generates_dialogue_only_with_notes(self):
+    def test_empty_library_synthesises_sfx_and_keeps_notes(self):
         empty_lib = AudioLibrary(self.tmpdir / "empty_library.sqlite", self.cfg)
         project = self._copy()
         design = sound_designer.generate_sound_design(project, empty_lib, preset_id="youtube_education", mode="auto")
-        self.assertEqual({c.track for c in design.clips}, {"A1", "A2"})
+        tracks = {c.track for c in design.clips}
+        self.assertEqual(tracks, {"A1", "A2", "A4"})  # SFX no longer depend on the library
+        sfx = [c for c in design.clips if c.track == "A4"]
+        self.assertTrue(sfx)
+        self.assertTrue(all(c.source_kind == SOURCE_KIND_SYNTH for c in sfx))
+        self.assertTrue(all(c.asset_id is None for c in sfx))
+        self.assertTrue(all(Path(c.source_path).is_file() for c in sfx))
+        self.assertTrue(all(Path(c.source_path).parent == self.cfg.home_dir / "generated" / "sfx" for c in sfx))
+        self.assertTrue(all("tự tổng hợp" in c.name.lower() for c in sfx))
+        self.assertTrue(all("tổng hợp" in c.reason.lower() for c in sfx))
+        self.assertEqual(design.stats["synth_sfx_clips"], len(sfx))
         joined = " ".join(design.notes).lower()
         self.assertIn("nhạc", joined)
         self.assertIn("ambient", joined)
+        self.assertIn("tổng hợp", joined)
+        # deterministic: generating again reuses the same WAV files
+        files_before = {c.source_path for c in sfx}
+        design_again = sound_designer.generate_sound_design(self._copy(), empty_lib, preset_id="youtube_education", mode="auto")
+        self.assertEqual({c.source_path for c in design_again.clips if c.track == "A4"}, files_before)
+        # a roll of a different preset with more SFX budget never depends on the library either
+        cinematic = sound_designer.generate_sound_design(self._copy(), empty_lib, preset_id="cinematic", mode="auto")
+        self.assertTrue(all(c.source_kind == SOURCE_KIND_SYNTH for c in cinematic.clips if c.track in ("A4", "A6")))
+        self.assertTrue(all(Path(c.source_path).is_file() for c in cinematic.clips if c.track == "A4"))
+        # turning the synthesis off restores the old "skip when the library has nothing" behaviour
+        cfg_off = AppConfig(home_dir=self.tmpdir / "home_off")
+        cfg_off.synth_sfx = False
+        empty_lib_off = AudioLibrary(self.tmpdir / "empty_library_off.sqlite", cfg_off)
+        design_off = sound_designer.generate_sound_design(self._copy(), empty_lib_off, preset_id="youtube_education", mode="auto")
+        self.assertEqual({c.track for c in design_off.clips}, {"A1", "A2"})
+        self.assertIn("thư viện thiếu", " ".join(design_off.notes).lower())
+        self.assertEqual(design_off.stats.get("synth_sfx_clips"), 0)
+
+    def test_synth_sfx_clips_render_and_export(self):
+        import json
+
+        from app.audio import mixer
+        from app.engines.quality_control import run_quality_control
+        from app.exporters import premiere
+
+        empty_cfg = AppConfig(home_dir=self.tmpdir / "home_synth")
+        empty_cfg.ensure_dirs()
+        empty_lib = AudioLibrary(empty_cfg.library_db, empty_cfg)
+        project = self._copy()
+        project.design = sound_designer.generate_sound_design(project, empty_lib, preset_id="cinematic", mode="auto")
+        sfx = [c for c in project.design.clips if c.source_kind == SOURCE_KIND_SYNTH]
+        self.assertTrue(sfx, "cinematic preset should synthesise SFX without any library asset")
+        render = mixer.render_project(project, empty_cfg)
+        self.assertIn("A4", render.active_stems)
+        qc = run_quality_control(project, render, empty_cfg)
+        self.assertEqual(qc.status, "PASS", [i.to_dict() for i in qc.issues])
+        with tempfile.TemporaryDirectory() as out_tmp:
+            manifest = premiere.export_package(
+                project, render, out_tmp,
+                premiere.ExportOptions(
+                    include_stems=False, include_assets=True, include_premiere_xml=False,
+                    include_reports=True, include_zip=False, run_qc=False,
+                ),
+                qc, empty_cfg, empty_lib,
+            )
+            package = Path(manifest.package_dir)
+            copied = sorted((package / "Assets").glob("*sfx_*.wav"))
+            self.assertEqual(len(copied), len({c.source_path for c in sfx}))
+            licensing = json.loads((package / "Reports" / "assets_licensing.json").read_text(encoding="utf-8"))
+            self.assertTrue(licensing)
+            self.assertTrue(all("tổng hợp bằng code" in item["license"].lower() for item in licensing.values()), licensing)
+            report_md = (package / "Reports" / "sound_design_report.md").read_text(encoding="utf-8").lower()
+            self.assertIn("tổng hợp bằng code", report_md)
+            self.assertIn("tự tổng hợp", report_md)
 
     def test_apply_design_settings(self):
         project = self._copy()
@@ -186,6 +251,35 @@ class DesignTests(unittest.TestCase):
         self.assertFalse(find_track(project.design, "A2").muted)
         self.assertTrue(project.design.stats["dialogue_enabled"])
         self.assertEqual(find_track(project.design, "A2").gain_db, 3.0)
+
+    def test_mute_dialogue_group_removes_original_voice_from_mix(self):
+        """Nút M ở A1/A2 (nhóm tiếng gốc video): tắt cả hai dòng thì mix không còn giọng gốc."""
+        from app.audio import mixer
+
+        project = self._copy()
+        project.design = sound_designer.generate_sound_design(project, self.lib, preset_id="youtube_education", mode="auto")
+        # default after Generate: A1 (raw original) is muted, A2 (processed) is the audible voice
+        self.assertTrue(find_track(project.design, "A1").muted)
+        self.assertFalse(find_track(project.design, "A2").muted)
+        res = mixer.render_project(project, self.cfg)
+        self.assertNotIn("A1", res.active_stems)
+        self.assertIn("A2", res.active_stems)
+        # pressing M on A1 or A2 when the voice is on → dialogue_enabled False → BOTH muted
+        sound_designer.apply_dialogue_settings(project, dialogue_enabled=False)
+        self.assertTrue(find_track(project.design, "A1").muted)
+        self.assertTrue(find_track(project.design, "A2").muted)
+        res_off = mixer.render_project(project, self.cfg)
+        self.assertNotIn("A1", res_off.active_stems)
+        self.assertNotIn("A2", res_off.active_stems)
+        # music/SFX/ambient stay in the mix, without the original video voice
+        self.assertTrue(set(res_off.active_stems) >= {"A3", "A4", "A5"}, sorted(res_off.active_stems))
+        # pressing M again → voice back on: only the enhanced A2 is audible, raw A1 stays muted
+        sound_designer.apply_dialogue_settings(project, dialogue_enabled=True)
+        self.assertTrue(find_track(project.design, "A1").muted)
+        self.assertFalse(find_track(project.design, "A2").muted)
+        res_on = mixer.render_project(project, self.cfg)
+        self.assertIn("A2", res_on.active_stems)
+        self.assertNotIn("A1", res_on.active_stems)
 
     def test_base_design_without_audio_has_no_dialogue_clips(self):
         project = self._copy()

@@ -21,7 +21,7 @@ from app.core.labels_vi import (
     status_vi,
     track_vi,
 )
-from app.core.models import TRACK_ORDER, Project, SoundDesign, to_dict
+from app.core.models import SOURCE_KIND_SYNTH, TRACK_ORDER, Project, SoundDesign, to_dict
 from app.core.presets import get_design_preset
 from app.core.util import format_clock, now_iso
 from app.version import APP_NAME, __version__
@@ -297,7 +297,15 @@ def build_sound_design_report(
     seen: dict[str, dict] = {}
     if design is not None:
         for clip in design.clips:
-            if clip.asset_id and clip.asset_id not in seen:
+            if clip.source_kind == SOURCE_KIND_SYNTH and clip.source_path:
+                key = "synth:" + clip.source_path
+                if key not in seen:
+                    seen[key] = {
+                        "name": clip.name, "path": clip.source_path,
+                        "license": "Tự tổng hợp bằng code — không dùng tác phẩm bên thứ ba",
+                        "attribution": "AI Audio Director",
+                    }
+            elif clip.asset_id and clip.asset_id not in seen:
                 asset = None
                 if library is not None:
                     try:
