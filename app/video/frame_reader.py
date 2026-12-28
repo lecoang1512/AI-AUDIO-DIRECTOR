@@ -20,9 +20,14 @@ logger = logging.getLogger(__name__)
 
 
 class FrameReader:
-    """Sequential + seek access to the frames of a video file (BGR ``uint8`` arrays)."""
+    """Sequential + seek access to the frames of a video file (BGR ``uint8`` arrays).
 
-    def __init__(self, path: str | Path):
+    ``max_width`` downscales every decoded frame (keeping the aspect ratio) right
+    after decoding: the preview never needs 4K pixels, and converting/scaling a
+    3840-px frame on every playback tick was the main cause of laggy preview.
+    """
+
+    def __init__(self, path: str | Path, max_width: int = 0):
         self.path = str(path)
         self._cap = None
         self.fps: float = 25.0
@@ -30,6 +35,7 @@ class FrameReader:
         self.duration: float = 0.0
         self.last_error: str = ""
         self._next_index: int = 0  # index of the frame the next _read_next() returns
+        self.max_width = max(0, int(max_width or 0))
 
     # ------------------------------------------------------------------ lifecycle
     def open(self) -> bool:
@@ -94,6 +100,19 @@ class FrameReader:
         return self._cap is not None
 
     # ------------------------------------------------------------------ reading
+    def _scale(self, frame: np.ndarray) -> np.ndarray:
+        if not self.max_width or frame.shape[1] <= self.max_width:
+            return frame
+        try:
+            import cv2
+
+            height, width = frame.shape[:2]
+            new_h = max(2, int(round(height * self.max_width / float(width))))
+            new_h -= new_h % 2
+            return cv2.resize(frame, (self.max_width, new_h), interpolation=cv2.INTER_AREA)
+        except Exception:  # noqa: BLE001 - scaling is an optimisation, never fail the preview
+            return frame
+
     def _read_next(self) -> Optional[np.ndarray]:
         if self._cap is None:
             return None
@@ -101,7 +120,7 @@ class FrameReader:
         if not ok or frame is None:
             return None
         self._next_index += 1
-        return frame
+        return self._scale(frame)
 
     def frame_at_time(self, t_sec: float) -> Optional[np.ndarray]:
         """Seek to *t_sec* and return the frame at that position (None on failure)."""
@@ -178,7 +197,7 @@ def open_video_reader(
     """
     from app.video.ffmpeg_frames import FFmpegFrameReader
 
-    reader = FrameReader(video_path)
+    reader = FrameReader(video_path, max_width=max_width)
     try:
         if reader.open():
             return reader

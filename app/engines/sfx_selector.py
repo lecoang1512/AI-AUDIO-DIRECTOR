@@ -1,21 +1,23 @@
-"""AI Sound Effect Designer.
+"""AI Sound Effect Designer — every SFX is synthesised by code from the context.
 
 Spots sound-effect moments from several sources, in priority order:
 
 * AI vision ``sfx_moments`` per scene (action / object driven suggestions),
 * LLM ``sfx_hints`` from the emotional-arc pass,
 * scene transitions (whoosh / swipe),
-* visual motion peaks (only for higher-density presets),
+* emotion / mood changes between scenes,
+* visual motion peaks,
+* spoken emphasis / key statements and new dialogue segments (transcript),
 * comedic accents for funny scenes,
 * cinematic risers + impacts on key moments (A6, when the preset enables it).
 
-Candidates are budgeted by ``max_sfx_per_minute``, de-duplicated in time and
-matched against the user's SFX library through lexical-semantic search.  If no
-suitable asset exists and synthesis is allowed (``allow_synth``), the SFX is
-**synthesised by code from the context** — category + keywords + intensity + time
-pick a recipe and a deterministic seed (``app.audio.sfx_synth``), so SFX never
-depend on what is in the library.  Nothing is downloaded and no copyrighted
-material is used.  When synthesis is disabled the candidate is skipped as before.
+Every SFX is **synthesised by code** (``app.audio.sfx_synth``): the context
+(category + keywords + intensity + time + variant) picks a recipe and a
+deterministic seed, so SFX never depend on what is in the audio library — the
+library is not searched for SFX at all.  Nothing is downloaded and no
+third-party material is used.  Candidates are budgeted by
+``max_sfx_per_minute × SFX_BUDGET_MULTIPLIER`` and spaced at least
+``SFX_MIN_GAP_SECONDS`` apart.
 """
 
 from __future__ import annotations
@@ -32,15 +34,19 @@ from app.audio.library import AudioLibrary
 from app.core.models import (
     STATUS_APPROVED,
     STATUS_PROPOSED,
-    SOURCE_KIND_ASSET,
     SOURCE_KIND_SYNTH,
     AnalysisResult,
     AudioClip,
 )
-from app.core.labels_vi import env_vi, moment_type_vi
+from app.core.labels_vi import emotion_vi, env_vi, moment_type_vi
 from app.core.util import clamp
 
 logger = logging.getLogger(__name__)
+
+#: budget = ceil(duration_minutes × max_sfx_per_minute × SFX_BUDGET_MULTIPLIER)
+SFX_BUDGET_MULTIPLIER = 2.0
+#: minimum distance (seconds) between two SFX starts
+SFX_MIN_GAP_SECONDS = 0.5
 
 CATEGORY_QUERIES: dict[str, list[str]] = {
     "transitions": ["whoosh", "swipe", "transition"],
@@ -147,17 +153,24 @@ def plan_sfx(
     allow_synth: bool = True,
     synth_dir: Optional[Path | str] = None,
 ) -> tuple[list[AudioClip], list[str]]:
+    """Plan SFX clips for the design. All SFX are synthesised by code (no library lookup).
+
+    ``library`` is only used to locate the generated-SFX folder (via its config /
+    database path).  ``exclude_assets`` is accepted for API compatibility.
+    """
     clips: list[AudioClip] = []
     notes: list[str] = []
     if not analysis or not analysis.scenes:
         return clips, notes
     if not preset.get("sfx_enabled", True) or float(preset.get("sfx_density", 0.0)) <= 0:
         return clips, notes
+    if not allow_synth:
+        return clips, ["Chưa bật tổng hợp SFX bằng code — không tạo hiệu ứng âm thanh nào."]
 
     density = float(preset.get("sfx_density", 0.3))
+    rate = float(preset.get("max_sfx_per_minute", 2.0))
     cinematic = bool(preset.get("cinematic_enabled", False))
     status = STATUS_APPROVED if mode == "auto" else STATUS_PROPOSED
-    exclude = set(exclude_assets or set())
     scenes = analysis.scenes
     candidates: list[dict[str, Any]] = []
 
@@ -172,6 +185,26 @@ def plan_sfx(
             "reason": f"Chuyển cảnh {i} → {i + 1} ({env_vi(prev.environment)} → {env_vi(scene.environment)}).",
             "score": 0.75 + 0.2 * float(scene.importance), "track": "A4", "lead_frac": 0.35,
         })
+
+    # 1b) emotion / mood change between scenes
+    if density >= 0.25:
+        for i, scene in enumerate(scenes[1:], start=1):
+            prev = scenes[i - 1]
+            if not _in_range(scene.start + 0.8, range_):
+                continue
+            changed = (scene.emotion != prev.emotion) or (
+                bool(scene.mood) and bool(prev.mood) and scene.mood != prev.mood
+            )
+            if changed and float(scene.importance) >= 0.4:
+                candidates.append({
+                    "time": scene.start + 0.8, "category": "emotional", "keywords": ["accent", "swell", "surprise"],
+                    "intensity": clamp(0.3 + 0.4 * float(scene.importance), 0.25, 0.8),
+                    "reason": (
+                        f"Đổi cung bậc cảm xúc ({emotion_vi(prev.emotion)} → {emotion_vi(scene.emotion)}) "
+                        f"ở cảnh {scene.index + 1}."
+                    ),
+                    "score": 0.52 + 0.25 * float(scene.importance), "track": "A4", "lead_frac": 0.0,
+                })
 
     # 2) AI vision suggestions
     for scene in scenes:
@@ -212,15 +245,15 @@ def plan_sfx(
             "score": 0.95 + 0.3 * intensity, "track": "A4", "lead_frac": 0.15,
         })
 
-    # 4) visual motion peaks (higher-density presets only)
-    if density >= 0.5:
+    # 4) visual motion peaks (most presets; denser presets get more of them)
+    if density >= 0.25:
         transitions = [s.start for s in scenes[1:]]
-        for t, v in motion_peaks(analysis.motion_curve, min_value=0.45, min_gap=2.5):
+        for t, v in motion_peaks(analysis.motion_curve, min_value=0.35, min_gap=1.8):
             if not _in_range(t, range_):
                 continue
             if any(abs(t - cut) < 0.6 for cut in transitions):
                 continue
-            if v >= 0.7:
+            if v >= 0.65:
                 cat, keywords = "impacts", ["impact", "hit"]
             else:
                 cat, keywords = "transitions", ["whoosh", "swipe"]
@@ -228,8 +261,36 @@ def plan_sfx(
                 "time": t, "category": cat, "keywords": keywords,
                 "intensity": clamp(0.3 + v * 0.5, 0.2, 0.9),
                 "reason": f"Chuyển động mạnh tại {t:.1f}s — thêm điểm nhấn âm thanh.",
-                "score": 0.45 + 0.3 * v, "track": "A4", "lead_frac": 0.2,
+                "score": 0.5 + 0.35 * v, "track": "A4", "lead_frac": 0.2,
             })
+
+    # 4b) transcript: spoken emphasis / key statements, and new dialogue segments
+    if density >= 0.25:
+        prev_end = 0.0
+        for seg in analysis.transcript or []:
+            try:
+                t0 = float(seg.start)
+                seg_end = float(getattr(seg, "end", t0) or t0)
+                emphasis = float(getattr(seg, "emphasis", 0.0) or 0.0)
+            except (TypeError, ValueError):
+                continue
+            if not _in_range(t0, range_):
+                prev_end = max(prev_end, seg_end)
+                continue
+            if getattr(seg, "is_key_statement", False) or emphasis >= 0.6:
+                candidates.append({
+                    "time": t0, "category": "emotional", "keywords": ["accent", "surprise", "swell"],
+                    "intensity": clamp(0.4 + 0.4 * emphasis, 0.3, 0.9),
+                    "reason": "Nhấn mạnh câu nói quan trọng trong lời thoại.",
+                    "score": 0.56 + 0.35 * emphasis, "track": "A4", "lead_frac": 0.0,
+                })
+            elif t0 - prev_end >= 1.2 and t0 >= 0.4:
+                candidates.append({
+                    "time": max(0.0, t0 - 0.05), "category": "ui", "keywords": ["pop", "click"],
+                    "intensity": 0.35, "reason": "Mở đầu đoạn hội thoại mới (sau khoảng lặng).",
+                    "score": 0.42, "track": "A4", "lead_frac": 0.0,
+                })
+            prev_end = max(prev_end, seg_end)
 
     # 5) comedic accents
     if density >= 0.2:
@@ -249,7 +310,7 @@ def plan_sfx(
                 importance = float(moment.get("importance", 0.5))
             except (TypeError, ValueError):
                 continue
-            if importance < 0.62 or not _in_range(t, range_):
+            if importance < 0.55 or not _in_range(t, range_):
                 continue
             kind = str(moment.get("type", "moment"))
             # Never slam an impact over dialogue: skip opening stings when the first
@@ -272,56 +333,53 @@ def plan_sfx(
                     "score": 0.7 + 0.3 * importance, "track": "A6", "lead_frac": 0.0, "layer": True,
                 })
 
-    # Budget + spacing
-    rate = float(preset.get("max_sfx_per_minute", 2.0))
-    max_total = max(1, int(math.ceil((timeline_duration / 60.0) * rate)))
+    # 7) density fill: medium/high-density presets get gentle, evenly spread accents
+    # (talking-head / low-motion videos would otherwise only get transition whooshes)
+    if density >= 0.3 and timeline_duration >= 6.0:
+        step = clamp(60.0 / max(rate, 0.5) * 0.5, 2.5, 8.0)
+        t_fill = step * 0.5
+        while t_fill < timeline_duration - 0.4:
+            scene = next((sc for sc in scenes if sc.start <= t_fill < sc.end), scenes[-1])
+            emotion = str(getattr(scene, "emotion", "") or "neutral")
+            if emotion == "funny":
+                cat, keywords = "ui", ["pop", "comedy"]
+            elif emotion in ("suspenseful", "tense"):
+                cat, keywords = "emotional", ["suspense"]
+            elif emotion in ("sad", "dramatic"):
+                cat, keywords = "emotional", ["swell"]
+            elif emotion in ("happy", "inspirational"):
+                cat, keywords = "ui", ["chime", "notification"]
+            else:
+                cat, keywords = "transitions", ["whoosh", "swipe"]
+            if _in_range(t_fill, range_):
+                candidates.append({
+                    "time": t_fill, "category": cat, "keywords": keywords,
+                    "intensity": clamp(0.3 + 0.2 * float(scene.importance), 0.25, 0.6),
+                    "reason": f"Điểm nhấn nhẹ theo nhịp ({emotion_vi(emotion)}) tại {t_fill:.1f}s để âm thanh liền mạch.",
+                    "score": 0.3 + 0.1 * float(scene.importance), "track": "A4", "lead_frac": 0.2,
+                })
+            t_fill += step
+
+    # Budget + spacing (denser than before: × SFX_BUDGET_MULTIPLIER, tighter gap)
+    max_total = max(1, int(math.ceil((timeline_duration / 60.0) * rate * SFX_BUDGET_MULTIPLIER)))
     if cinematic:
-        max_total = max(max_total, 3)
-    min_gap = 0.7
+        max_total = max(max_total, 5)
+    min_gap = SFX_MIN_GAP_SECONDS
 
     accepted_starts: list[float] = []
-    used_assets: set[str] = set()
-    missing_categories: set[str] = set()
-    synth_folder = _resolve_synth_dir(library, synth_dir) if allow_synth else None
+    accepted_intervals: dict[str, list[tuple[float, float]]] = {}
+    used_ids: set[str] = set()
+    synth_folder = _resolve_synth_dir(library, synth_dir)
     synth_count = 0
 
     for cand in sorted(candidates, key=lambda c: -float(c["score"])):
         if len(accepted_starts) >= max_total:
             break
         category = cand["category"]
-        query = " ".join(dict.fromkeys(cand["keywords"]))
-        hits = library.search(kind="sfx", query=query, category=category, limit=8) if category else []
-        if not hits:
-            hits = library.search(kind="sfx", query=query, limit=8)
-        if not hits:
-            fallback_query = " ".join(CATEGORY_QUERIES.get(category, []))
-            if fallback_query:
-                hits = library.search(kind="sfx", query=fallback_query, limit=8)
-        if hits and exclude:
-            filtered = [h for h in hits if h.asset.id not in exclude]
-            if filtered:
-                hits = filtered
-        synth_asset: Optional[dict[str, Any]] = None
-        if not hits and synth_folder is not None:
-            synth_asset = _make_synth_asset(cand, category, variant, synth_folder)
-        if not hits and synth_asset is None:
-            if category and category not in missing_categories:
-                missing_categories.add(category)
-                notes.append(f"Thư viện thiếu âm thanh hiệu ứng nhóm '{category}' — đã bỏ qua một vài đề xuất.")
+        synth_asset = _make_synth_asset(cand, category, variant, synth_folder)
+        if synth_asset is None or str(synth_asset.get("id")) in used_ids:
             continue
-        if synth_asset is not None:
-            asset_id: Optional[str] = None
-            asset_path = str(synth_asset["path"])
-            asset_name = str(synth_asset["name"])
-            asset_duration = max(0.1, float(synth_asset["duration"]))
-        else:
-            hits = sorted(hits, key=lambda h: (1 if h.asset.id in used_assets else 0, -h.score, h.asset.name.lower()))
-            pick = hits[int(variant) % min(len(hits), 4)] if variant else hits[0]
-            asset = pick.asset
-            asset_id = asset.id
-            asset_path = asset.path
-            asset_name = asset.name
-            asset_duration = max(0.1, float(asset.duration or 0.0) or 0.5)
+        asset_duration = max(0.1, float(synth_asset["duration"]))
         if cand.get("end_at") is not None:
             start = max(0.0, float(cand["end_at"]) - asset_duration)
         else:
@@ -332,6 +390,12 @@ def plan_sfx(
             continue
         duration = min(asset_duration, timeline_duration - start)
         if duration < 0.08:
+            continue
+        # SFX trên cùng một track không được chồng lên nhau (QC sẽ cảnh báo
+        # overlap_no_crossfade) — bỏ qua đề xuất nếu đè clip đã nhận.
+        end = start + duration
+        track_intervals = accepted_intervals.setdefault(cand["track"], [])
+        if any(start < b - 0.02 and end > a + 0.02 for a, b in track_intervals):
             continue
         intensity = float(cand["intensity"])
         layer = bool(cand.get("layer"))
@@ -345,29 +409,27 @@ def plan_sfx(
             fade_in, fade_out = min(0.06, duration * 0.25), min(0.25, duration * 0.4)
         else:
             fade_in, fade_out = 0.01, min(0.08, duration * 0.35)
-        reason = str(cand["reason"])
-        if synth_asset is not None:
-            reason = f"{reason} · SFX tự tổng hợp bằng code theo ngữ cảnh ({synth_asset.get('label', asset_name)})."
+        label = str(synth_asset.get("label", synth_asset["name"]))
+        reason = f"{cand['reason']} · SFX tự tổng hợp bằng code theo ngữ cảnh ({label})."
         clip = AudioClip(
-            track=cand["track"], asset_id=asset_id, source_path=asset_path, name=asset_name,
+            track=cand["track"], asset_id=None, source_path=str(synth_asset["path"]),
+            name=str(synth_asset["name"]),
             start=round(start, 3), duration=round(duration, 3), gain_db=round(float(gain), 1),
             fade_in=round(fade_in, 3), fade_out=round(fade_out, 3),
             intensity=round(intensity, 2), reason=reason,
             role="cinematic" if layer else "sfx", sfx_category=category,
-            source_kind=SOURCE_KIND_SYNTH if synth_asset is not None else SOURCE_KIND_ASSET, status=status,
+            source_kind=SOURCE_KIND_SYNTH, status=status,
         )
         clips.append(clip)
         accepted_starts.append(start)
-        if synth_asset is not None:
-            synth_count += 1
-            used_assets.add(str(synth_asset["id"]))
-        else:
-            used_assets.add(str(asset_id))
+        track_intervals.append((start, end))
+        used_ids.add(str(synth_asset.get("id")))
+        synth_count += 1
 
     if synth_count:
         notes.append(
             f"Đã tự tổng hợp {synth_count} hiệu ứng âm thanh (SFX) bằng code theo ngữ cảnh "
-            "(thư viện không có âm phù hợp để dùng)."
+            "(không dùng thư viện âm thanh)."
         )
     clips.sort(key=lambda c: c.start)
     return clips, notes

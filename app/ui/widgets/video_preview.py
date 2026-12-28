@@ -273,6 +273,49 @@ class VideoPreview(QFrame):
         if autoplay:
             self.play()
 
+    def swap_audio(self, audio_path: str | Path | None, label: str | None = None, start_ms: int = 0, autoplay: bool = True) -> bool:
+        """Swap only the audio WAV, keeping the open video reader and its position.
+
+        Used when the mix is re-rendered after an edit: the frames keep playing
+        (no reader reopen / no black frame) and only the sound is replaced.
+        Returns False when there is no video reader to keep (caller falls back to
+        :meth:`load`).
+        """
+        if not self._video_path or self._reader is None:
+            return False
+        self._timer.stop()
+        self._playing = False
+        self._audio_path = str(audio_path) if audio_path else ""
+        if label is not None:
+            self._label_text = label
+            self._mode_label.setText(label)
+        ms = max(0, int(start_ms))
+        if self._duration_ms > 0:
+            ms = min(ms, self._duration_ms)
+        self._position_ms = ms
+        has_audio = bool(self._audio_path) and Path(self._audio_path).is_file()
+        if self._player is not None:
+            if has_audio:
+                self._player.setSource(QUrl.fromLocalFile(self._audio_path))
+                self._use_wallclock = False
+            else:
+                self._player.setSource(QUrl())
+                self._use_wallclock = True
+        else:
+            self._use_wallclock = True
+        self.set_speed(1.0)
+        if ms > 0:
+            if self._player is not None and not self._use_wallclock:
+                self._player.setPosition(ms)
+            self._wall_base_ms = ms
+        if not self._slider_down:
+            self._slider.setValue(ms)
+        self._update_time_label(ms)
+        self.positionChanged.emit(ms)
+        if autoplay:
+            self.play()
+        return True
+
     def clear(self) -> None:
         self._playing = False
         self._timer.stop()

@@ -33,14 +33,6 @@ DIALOGUE_ROLES = ("dialogue", "dialogue_processed")
 GENERATED_TRACKS = ["A3", "A4", "A5", "A6"]
 
 
-def _allow_sfx_synth(library: AudioLibrary) -> bool:
-    """Whether the SFX designer may synthesise SFX by code when the library has no match."""
-    config = getattr(library, "config", None)
-    if config is None:
-        return True
-    return bool(getattr(config, "synth_sfx", True))
-
-
 # ---------------------------------------------------------------------------
 # Dialogue clips / base design
 # ---------------------------------------------------------------------------
@@ -165,9 +157,7 @@ def generate_sound_design(
     run_with_progress(progress, 10, "Music director is planning the score…")
     music_clips, notes_music = music_director.plan_music(analysis, preset, library, duration, variant=variant, mode=mode)
     run_with_progress(progress, 45, "Sound effect designer is spotting effects…")
-    sfx_clips, notes_sfx = sfx_selector.plan_sfx(
-        analysis, preset, library, duration, variant=variant, mode=mode, allow_synth=_allow_sfx_synth(library),
-    )
+    sfx_clips, notes_sfx = sfx_selector.plan_sfx(analysis, preset, library, duration, variant=variant, mode=mode)
     run_with_progress(progress, 75, "Ambient designer is building the sound beds…")
     ambient_clips, notes_ambient = ambient_designer.plan_ambient(analysis, preset, library, duration, variant=variant, mode=mode)
 
@@ -236,7 +226,7 @@ def regenerate_range(
     if "A4" in track_set or "A6" in track_set:
         sfx_clips, notes = sfx_selector.plan_sfx(
             project.analysis, preset, library, duration, variant=variant,
-            range_=(t0, t1), exclude_assets=exclude, mode=mode, allow_synth=_allow_sfx_synth(library),
+            range_=(t0, t1), exclude_assets=exclude, mode=mode,
         )
         new_clips += [c for c in sfx_clips if c.track in track_set]
         design.notes.extend(notes)

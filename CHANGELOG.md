@@ -4,6 +4,54 @@ All notable changes to **AI Audio Director** are documented in this file.
 The project follows [Semantic Versioning](https://semver.org/) and
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) conventions.
 
+## [0.5.0] - 2026-12-28
+
+### Changed / Performance — SFX luôn tổng hợp bằng code & dày hơn; preview khi chỉnh sửa nhanh, mượt, kéo playhead liền tay
+
+- **SFX 100% tổng hợp bằng code theo ngữ cảnh — KHÔNG dùng thư viện**: bỏ hẳn việc
+  tìm SFX trong Audio Library (`sfx_selector.plan_sfx`); mọi clip A4/A6 đều được
+  `app/audio/sfx_synth.py` tạo mới từ ngữ cảnh (nhóm + từ khoá + cường độ + thời
+  điểm + variant → recipe + seed cố định). Thư viện giờ chỉ dùng cho nhạc nền
+  (A3) và môi trường (A5). Bỏ ô bật/tắt trong Settings và khoá `synth_sfx` trong
+  config (luôn bật).
+- **SFX dày và đều hơn**:
+  - thêm nguồn ứng viên: đổi cung bậc cảm xúc/tâm trạng giữa các cảnh; nhấn mạnh
+    câu nói quan trọng và mở đầu đoạn hội thoại mới từ transcript; motion peak hạ
+    ngưỡng 0.45→0.35, khoảng cách tối thiểu 2.5→1.8 s; key moment điện ảnh
+    importance ≥ 0.55 (trước 0.62);
+  - ngân sách × 2 (`SFX_BUDGET_MULTIPLIER = 2.0`, cinematic tối thiểu 5 clip),
+    khoảng cách tối thiểu giữa 2 SFX 0.7→0.5 s (`SFX_MIN_GAP_SECONDS`);
+  - **điểm nhấn nhẹ theo nhịp (density fill)** cho preset có mật độ ≥ 0.3: cách
+    đều ~4–8 s chọn recipe theo cảm xúc cảnh (funny → boing, suspense → suspense,
+    sad/dramatic → swell, happy → chime, còn lại → whoosh) — video ít chuyển động
+    / không có lời thoại vẫn có SFX liền mạch;
+  - không bao giờ đè clip SFX khác trên cùng track (QC không còn cảnh báo
+    overlap_no_crossfade).
+- **Render nhanh hơn nhiều** (`app/audio/loudness.py`, `app/audio/mixer.py`):
+  - loại trùng: K-weighting tính một lần cho mỗi tín hiệu (`measure()` dùng chung
+    `_prefix_energy` cho integrated / short-term / LRA);
+  - `true_peak_db` chuyển sang lọc đa pha (polyphase `np.convolve`, 4× oversampling)
+    — cùng kết quả, nhanh ~3,6×;
+  - **cache stem theo track** (LRU trong bộ nhớ, giới hạn 192 MB): track không đổi
+    thì không render lại; tắt/bật M/S chỉ mix lại (không render track nào); sửa
+    clip trên A4 chỉ render lại A4. Đo trên video 30 s: 7,2 s → ~1,2–3 s mỗi lần
+    nghe lại; track không có clip bị bỏ qua hẳn.
+- **Preview khi chỉnh sửa không "load lại" video**: auto preview bỏ bước mux MP4
+  (`render_preview_video(mux=False)` — player phát WAV + khung hình OpenCV);
+  thêm `VideoPreview.swap_audio()` chỉ đổi WAV bản mix, giữ nguyên reader khung
+  hình đang mở (không nháy hình, không mở lại video).
+- **Playback & kéo playhead mượt hơn**:
+  - `FrameReader` giải mã rồi **thu nhỏ khung hình** về tối đa 960 px cho preview
+    (trước đây chuyển nguyên frame 4K sang QImage/QPixmap mỗi 33 ms → lag);
+  - kéo playhead (bấm giữ + kéo) ở **bất kỳ đâu trên timeline** — thước thời gian,
+    đường playhead hay vùng trống — đều tua; nhiều yêu cầu seek liên tiếp được gộp
+    lại, chỉ giải mã khung hình mới nhất (~70 ms/lần).
+- Kiểm thử: +4 test (130 tổng): `measure()` khớp các hàm lẻ + tín hiệu ngắn,
+  `FrameReader`/`open_video_reader` thu nhỏ theo `max_width`, stem cache (M/S
+  không render lại track, sửa 1 track chỉ render track đó, kết quả cache trùng
+  khớp bản không cache), SFX không bao giờ lấy từ thư viện dù thư viện có SFX;
+  cập nhật test ngân sách SFX và test thư viện rỗng.
+
 ## [0.4.9] - 2026-12-28
 
 ### Fixed — nút M ở A1/A2 tắt/bật tiếng gốc video như một nhóm; sau Generate không phát nhầm âm thanh gốc

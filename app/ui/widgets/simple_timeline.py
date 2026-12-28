@@ -320,10 +320,13 @@ class SimpleTimeline(QWidget):
             return
         clip, mode = self._hit_test(pos.x(), pos.y())
         if clip is None:
+            # Vùng trống của timeline: bỏ chọn clip và bắt đầu kéo playhead luôn
+            # (bấm giữ + kéo ở bất kỳ đâu trên timeline đều tua được).
             if self._selected:
                 self._selected = ""
                 self.selectionCleared.emit()
-                self.update()
+            self._begin_scrub(pos.x())
+            event.accept()
             return
         # chọn clip + bắt đầu kéo
         self._selected = clip.id

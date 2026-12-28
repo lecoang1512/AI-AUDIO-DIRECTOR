@@ -141,6 +141,24 @@ class LoudnessTests(unittest.TestCase):
         self.assertEqual(loudness.integrated_lufs(np.zeros((0, 2), dtype=np.float32), SR), float("-inf"))
         self.assertEqual(loudness.measure(np.zeros((SR, 2), dtype=np.float32), SR)["integrated_lufs"], None)
 
+    def test_measure_matches_individual_functions(self):
+        rng = np.random.default_rng(7)
+        t = np.arange(SR * 6) / SR
+        left = 0.25 * np.sin(2 * np.pi * 220 * t) + 0.05 * rng.standard_normal(len(t))
+        right = 0.2 * np.sin(2 * np.pi * 330 * t) + 0.05 * rng.standard_normal(len(t))
+        stereo = np.stack([left, right], axis=1).astype(np.float32)
+        report = loudness.measure(stereo, SR)
+        # measure() shares the K-weighting / prefix-energy across the three readings:
+        # it must still agree with the standalone functions.
+        self.assertAlmostEqual(report["integrated_lufs"], loudness.integrated_lufs(stereo, SR), places=2)
+        self.assertAlmostEqual(report["short_term_max_lufs"], loudness.short_term_max_lufs(stereo, SR), places=2)
+        self.assertAlmostEqual(report["loudness_range_lu"], loudness.loudness_range(stereo, SR), places=2)
+        # very short signals (< one 400 ms block) still produce a loudness value
+        tiny = stereo[: SR // 20]
+        tiny_report = loudness.measure(tiny, SR)
+        self.assertIsNotNone(tiny_report["integrated_lufs"])
+        self.assertAlmostEqual(tiny_report["integrated_lufs"], loudness.integrated_lufs(tiny, SR), places=2)
+
     def test_true_peak_intersample(self):
         t = np.arange(SR) / SR
         # 12 kHz sine at 45° phase: samples miss the peaks (sample peak -9 dBFS, true peak -6 dBTP)

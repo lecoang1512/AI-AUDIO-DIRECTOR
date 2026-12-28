@@ -6,9 +6,9 @@ and emotions, and automatically designs, mixes, masters and exports the complete
 audio experience: background music, sound effects, ambience, enhanced dialogue,
 cinematic layers and a Premiere-ready package.
 
-> **Version 0.4.9 — alpha.** The engine, CLI, exporters and automated tests are
+> **Version 0.5.0 — alpha.** The engine, CLI, exporters and automated tests are
 > verified headless (Linux); the desktop UI has been run on macOS 14.7.1
-> (v0.2.1–v0.4.9). The GitHub Release workflow ran for the first time on v0.4.0
+> (v0.2.1–v0.5.0). The GitHub Release workflow ran for the first time on v0.4.0
 > (tests ✅, Windows build ✅, macOS runner unavailable → v0.4.1 made the macOS job
 > optional; v0.4.2 added the Inno Setup `.exe` installer; v0.4.3 added the macOS
 > `.dmg` and the app icon `.icns`/`.ico`; v0.4.4 fixed video-frame decoding in the
@@ -19,7 +19,10 @@ cinematic layers and a Premiere-ready package.
 > and a start page listing saved projects; v0.4.8 adds code-synthesised SFX so
 > sound effects never depend on the library; v0.4.9 fixes M on A1/A2 (mutes/unmutes the
 > video's original voice as one group) and stops previewing the original audio before
-> the mix is rendered). Windows UI
+> the mix is rendered; v0.5.0 makes SFX 100% code-synthesised and denser (the
+> library is no longer searched for SFX), speeds up preview re-renders (stem cache,
+> faster loudness/true-peak, no preview MP4 mux) and smooths playback/scrubbing
+> (downscaled preview frames, drag the playhead anywhere, coalesced seeks)). Windows UI
 > run and the local PyInstaller builds (`.app`/`.dmg`/`.exe`) have not been
 > verified yet — see [Verification status](#verification-status). Nothing is
 > downloaded except GitHub release archives for the optional in-app updater; you
@@ -111,8 +114,8 @@ cinematic layers and a Premiere-ready package.
 > suspense/swell) — offline, deterministic, no third-party samples. WAVs are
 > written once to `~/.ai_audio_director/generated/sfx/`, copied into the export
 > package `Assets/` and labelled as code-generated in the licensing report;
-> the library is still preferred when a matching asset exists. Toggle in
-> Settings → Paths & Data → Hiệu ứng âm thanh (SFX).
+> (since v0.5.0 the library is not searched for SFX at all — SFX are always
+> synthesised by code).
 
 > **v0.4.9 — mute the original voice properly.** **M** on A1 *or* A2 now mutes/unmutes
 > the video's original voice as one group (both A1 and A2): after Generate, A1 is
@@ -122,6 +125,22 @@ cinematic layers and a Premiere-ready package.
 > của video” stays in sync. After Generate and when reopening a saved project the
 > preview no longer loads the original camera audio: frames are shown silently while
 > the mix renders, then Play plays the mix WAV (honouring M/S).
+
+> **v0.5.0 — all SFX synthesised by code, faster & smoother editing preview.**
+> The SFX designer no longer searches the Audio Library: every SFX on A4/A6 is
+> **synthesised by code from the context** (whoosh/swipe/riser, impact/boom/hit,
+> pop/click/boing/chime/glitch, thud, suspense/swell) and placed **denser** —
+> emotion/mood changes, transcript emphasis and new dialogue segments, lower
+> motion-peak threshold, ×2 budget, 0.5 s minimum gap and gentle rhythm-fill
+> accents for medium/high-density presets (the library is still used for music
+> A3 and ambience A5). Preview re-renders after an edit are several times faster:
+> unchanged track stems are cached (M/S toggles re-render nothing; editing one
+> clip re-renders only its track), K-weighting is computed once per signal,
+> true-peak uses fast polyphase convolution, and the auto preview skips the MP4
+> mux. The preview swaps only the mix WAV (the video reader stays open — no
+> reload flash), frames are decoded and downscaled to ≤960 px (smooth 4K
+> playback), and you can **press & drag the playhead anywhere on the timeline**
+> (ruler, playhead line, clips or empty area) with coalesced seeking.
 
 ---
 
@@ -134,9 +153,11 @@ cinematic layers and a Premiere-ready package.
   crossfades, looped beds, dialogue ducking, silence-aware skipping.
 - 💥 **AI Sound Effect Designer** — transitions, impacts, UI/motion, real-world
   actions and emotional accents with a per-preset density budget and a reason
-  for every placement; **synthesises SFX by code from the context** when the
-  library has no matching asset (whoosh, swipe, riser, impact/boom/hit, pop,
-  click, boing, chime, glitch, thud, suspense, swell — no external samples).
+  for every placement; **every SFX is synthesised by code from the context**
+  (whoosh, swipe, riser, impact/boom/hit, pop, click, boing, chime, glitch,
+  thud, suspense, swell — no library lookup, no external samples) and placed
+  densely: scene transitions, emotion changes, motion peaks, transcript
+  emphasis, cinematic key moments plus gentle rhythm-fill accents.
 - 🌲 **AI Ambient Designer** — environment-aware ambience loops (forest, city,
   office, restaurant, beach, factory, rain, night, wind…) with crossfades.
 - 🎙 **Voice enhancement** — clipping detection, high-pass, 50/60 Hz hum notch,
@@ -154,6 +175,10 @@ cinematic layers and a Premiere-ready package.
   10–80 Mbps H.264/AAC).
 - 🏠 **Start page** — saved/recent projects list, New Project / Open Project;
   the editor opens once a project is created or opened.
+- ⚡ **Fast, smooth editing preview** — per-track stem cache, fast loudness /
+  true-peak measurement, no preview MP4 mux; the mix WAV is swapped in place
+  while the video keeps playing; press & drag the playhead anywhere on the
+  timeline.
 - 🖥 **Desktop UI (PySide6)** — project/library panel, video preview, scene
   analysis, Director-mode recommendations, report viewer, multitrack timeline
   (drag, trim, fades, mute/solo, zoom, context menu), clip properties,
@@ -293,7 +318,7 @@ Full CLI reference, presets and timeline details: [docs/USAGE.md](docs/USAGE.md)
   `dist/AI-Audio-Director-macOS.dmg` (drag to Applications) and `dist/AI-Audio-Director-macOS.zip`
 - **Windows:** `powershell -ExecutionPolicy Bypass -File scripts\build_windows.ps1` →
   `dist\AI-Audio-Director-Windows.zip` and (with Inno Setup 6) `dist\AI-Audio-Director-Setup-<version>.exe`
-- **Both automatically:** push a tag (`git tag v0.4.9 && git push origin v0.4.9`) —
+- **Both automatically:** push a tag (`git tag v0.5.0 && git push origin v0.5.0`) —
   the GitHub Actions *Release* workflow tests, builds the Windows portable zip +
   Inno Setup installer and publishes a GitHub Release with
   `AI-AUDIO-DIRECTOR-v<X.Y.Z>-source.zip`, `AI-Audio-Director-Setup-<X.Y.Z>.exe`
@@ -400,7 +425,7 @@ Details, limitations and the UXP investigation: [docs/PREMIERE_EXPORT.md](docs/P
 | In-app updater (`app/core/updater.py`) | ✅ logic verified headless (13 tests); live GitHub round-trip not run in the sandbox | version compare, release parsing, zip-slip-safe apply, `.env`/`.venv` protection, config |
 | Importing the XML into Adobe Premiere Pro | ⚠️ not verified in an automated test | follow [docs/PREMIERE_EXPORT.md](docs/PREMIERE_EXPORT.md) and report issues |
 
-Automated tests: **126 tests** (`python -m unittest discover -s tests`), CI runs
+Automated tests: **130 tests** (`python -m unittest discover -s tests`), CI runs
 them on Ubuntu with Python 3.10 and 3.12 (`.github/workflows/ci.yml`).
 
 ---
@@ -443,4 +468,4 @@ exports or caches.
 
 - License: [MIT](LICENSE) © 2026 AI Audio Director contributors.
 - Demo assets generated by `scripts/generate_demo_assets.py`: CC0 1.0.
-- Version: **0.4.9** — see [CHANGELOG.md](CHANGELOG.md).
+- Version: **0.5.0** — see [CHANGELOG.md](CHANGELOG.md).

@@ -65,9 +65,20 @@ class DesignTests(unittest.TestCase):
         design = sound_designer.generate_sound_design(project, self.lib, preset_id="cinematic", mode="auto")
         sfx = [c for c in design.clips if c.track in ("A4", "A6")]
         duration = project.video.duration
-        budget = max(3, math.ceil(duration / 60.0 * 3.5))
+        from app.engines.sfx_selector import SFX_BUDGET_MULTIPLIER, SFX_MIN_GAP_SECONDS
+
+        budget = max(5, math.ceil(duration / 60.0 * 3.5 * SFX_BUDGET_MULTIPLIER))
         self.assertLessEqual(len(sfx), budget)
         self.assertTrue(all(c.reason for c in sfx))
+        # every SFX is synthesised by code — even though the library has SFX assets
+        self.assertTrue(all(c.source_kind == SOURCE_KIND_SYNTH for c in sfx), [c.name for c in sfx])
+        self.assertTrue(all(c.asset_id is None for c in sfx))
+        self.assertTrue(all(Path(c.source_path).is_file() for c in sfx))
+        self.assertTrue(all(Path(c.source_path).parent == self.cfg.home_dir / "generated" / "sfx" for c in sfx))
+        self.assertEqual(design.stats["synth_sfx_clips"], len(sfx))
+        starts = sorted(c.start for c in sfx)
+        for a, b in zip(starts, starts[1:]):
+            self.assertGreaterEqual(b - a, SFX_MIN_GAP_SECONDS - 1e-6)
         amb = [c for c in design.clips if c.track == "A5"]
         self.assertEqual(len(amb), 3)
         envs = [s.environment for s in project.analysis.scenes]
@@ -148,14 +159,28 @@ class DesignTests(unittest.TestCase):
         cinematic = sound_designer.generate_sound_design(self._copy(), empty_lib, preset_id="cinematic", mode="auto")
         self.assertTrue(all(c.source_kind == SOURCE_KIND_SYNTH for c in cinematic.clips if c.track in ("A4", "A6")))
         self.assertTrue(all(Path(c.source_path).is_file() for c in cinematic.clips if c.track == "A4"))
-        # turning the synthesis off restores the old "skip when the library has nothing" behaviour
-        cfg_off = AppConfig(home_dir=self.tmpdir / "home_off")
-        cfg_off.synth_sfx = False
-        empty_lib_off = AudioLibrary(self.tmpdir / "empty_library_off.sqlite", cfg_off)
-        design_off = sound_designer.generate_sound_design(self._copy(), empty_lib_off, preset_id="youtube_education", mode="auto")
-        self.assertEqual({c.track for c in design_off.clips}, {"A1", "A2"})
-        self.assertIn("thư viện thiếu", " ".join(design_off.notes).lower())
-        self.assertEqual(design_off.stats.get("synth_sfx_clips"), 0)
+        # explicit API opt-out: no SFX are produced and a note explains why
+        from app.core.presets import get_design_preset
+        from app.engines import sfx_selector
+
+        none_clips, none_notes = sfx_selector.plan_sfx(
+            project.analysis, get_design_preset("youtube_education"), empty_lib,
+            float(project.video.duration), allow_synth=False,
+        )
+        self.assertEqual(none_clips, [])
+        self.assertTrue(any("tổng hợp" in n.lower() for n in none_notes))
+
+    def test_sfx_never_come_from_library(self):
+        """Even when the library has SFX assets, every A4/A6 SFX is synthesised by code."""
+        project = self._copy()
+        design = sound_designer.generate_sound_design(project, self.lib, preset_id="social_media", mode="auto")
+        sfx = [c for c in design.clips if c.track in ("A4", "A6")]
+        self.assertTrue(sfx)
+        self.assertTrue(all(c.source_kind == SOURCE_KIND_SYNTH for c in sfx))
+        library_dir = str(self.tmpdir / "assets")
+        self.assertTrue(all(library_dir not in c.source_path for c in sfx))
+        self.assertIn("không dùng thư viện", " ".join(design.notes).lower())
+        self.assertEqual(design.stats["synth_sfx_clips"], len(sfx))
 
     def test_synth_sfx_clips_render_and_export(self):
         import json

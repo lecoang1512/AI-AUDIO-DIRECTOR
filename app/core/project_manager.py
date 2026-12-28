@@ -401,7 +401,13 @@ class ProjectManager:
             return str(out)
         return None
 
-    def render_preview_video(self, progress=None) -> dict:
+    def render_preview_video(self, progress=None, mux: bool = True) -> dict:
+        """Render the mix for preview (WAV + peaks + QC); optionally mux an MP4.
+
+        The in-app player uses the WAV + OpenCV frames, so the automatic preview
+        after an edit skips the MP4 mux (``mux=False``) — copying/re-encoding the
+        whole video on every edit was the slow part of the preview refresh.
+        """
         design = self.project.design
         video = self.project.video
         if design is None or video is None:
@@ -419,10 +425,11 @@ class ProjectManager:
             "loudness": result.loudness, "peaks": dsp.envelope_peaks(result.mix, 1000),
             "render_summary": result.summary(), "qc": qc, "qc_markdown": build_qc_report(qc),
         }
-        run_with_progress(progress, 96, "Muxing preview video…")
         mp4_path = out_dir / f"preview_{stamp}.mp4"
-        if io.mux_video_audio(video.path, wav_path, mp4_path, self.config.ffmpeg, duration=result.duration):
-            info.update({"path": str(mp4_path), "audio_only": False})
+        if mux:
+            run_with_progress(progress, 96, "Muxing preview video…")
+            if io.mux_video_audio(video.path, wav_path, mp4_path, self.config.ffmpeg, duration=result.duration):
+                info.update({"path": str(mp4_path), "audio_only": False})
         # best-effort cleanup of older previews (ignore files in use)
         for old in out_dir.glob("preview_*"):
             if old.name not in (wav_path.name, mp4_path.name):

@@ -62,6 +62,29 @@ class FrameReaderTests(unittest.TestCase):
         self.assertIsNone(reader.frame_at_time(1.0))
         self.assertFalse(FrameReader(self.tmpdir / "missing.mp4").open())
 
+    def test_frame_reader_downscales_to_max_width(self):
+        from app.video.frame_reader import FrameReader, open_video_reader
+
+        reader = FrameReader(self.video, max_width=160)
+        self.assertTrue(reader.open())
+        frame = reader.frame_at_time(0.0)
+        self.assertIsNotNone(frame)
+        self.assertEqual(frame.shape, (90, 160, 3))  # aspect ratio kept, even height
+        seq = reader.frame_for_time(1.0)
+        if seq is not None:
+            self.assertEqual(seq.shape, (90, 160, 3))
+        reader.close()
+        # default FrameReader keeps full resolution (analysis code relies on it)
+        full = FrameReader(self.video)
+        self.assertTrue(full.open())
+        self.assertEqual(full.frame_at_time(0.0).shape, (180, 320, 3))
+        full.close()
+        # open_video_reader forwards max_width to the OpenCV reader (preview uses 960)
+        preview = open_video_reader(self.video, max_width=160)
+        self.assertIsNotNone(preview)
+        self.assertEqual(preview.frame_at_time(0.0).shape, (90, 160, 3))
+        preview.close()
+
 
 class FFmpegFallbackTests(unittest.TestCase):
     """FFmpeg-pipe decoder + numpy image helpers used when OpenCV video decoding fails."""

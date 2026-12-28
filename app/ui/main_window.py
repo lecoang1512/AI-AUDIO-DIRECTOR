@@ -85,6 +85,13 @@ class MainWindow(QMainWindow):
         self._autorender_timer.setSingleShot(True)
         self._autorender_timer.setInterval(350)
         self._autorender_timer.timeout.connect(self._autorender_timeout)
+        # Kéo playhead trên timeline phát ra nhiều yêu cầu seek liên tiếp: gộp lại,
+        # chỉ giải mã khung hình mới nhất (~70 ms/lần) để kéo mượt không bị kẹt.
+        self._seek_timer = QTimer(self)
+        self._seek_timer.setSingleShot(True)
+        self._seek_timer.setInterval(70)
+        self._seek_timer.timeout.connect(self._flush_pending_seek)
+        self._pending_seek_ms: Optional[int] = None
 
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         screen = QGuiApplication.primaryScreen()
@@ -448,7 +455,13 @@ class MainWindow(QMainWindow):
         self._qc_md_text = QC_PLACEHOLDER
         self.bottom.clear_waveform()
 
+    def _cancel_pending_seek(self) -> None:
+        self._pending_seek_ms = None
+        if hasattr(self, "_seek_timer"):
+            self._seek_timer.stop()
+
     def _load_original_video(self) -> None:
+        self._cancel_pending_seek()
         video = self.manager.project.video
         if video is not None and Path(video.path).is_file():
             audio = self.manager.preview_source_audio() if video.has_audio else None
@@ -468,6 +481,7 @@ class MainWindow(QMainWindow):
         thanh gốc của video nữa: chờ render xong bản mix thì nút Play phát đúng
         WAV bản mix (tôn trọng M/S).
         """
+        self._cancel_pending_seek()
         video = self.manager.project.video
         if video is not None and Path(video.path).is_file():
             self.center.preview.load(
@@ -1016,7 +1030,9 @@ class MainWindow(QMainWindow):
         label = "Đang render lại bản nghe thử (mix)…" if auto else "Đang render bản mix để nghe thử…"
         self._run_task(
             label,
-            lambda cb: self.manager.render_preview_video(progress=cb),
+            # Auto preview chỉ cần WAV + QC (player phát WAV + khung hình OpenCV);
+            # bỏ bước mux MP4 để mỗi lần chỉnh sửa nghe lại nhanh hơn nhiều.
+            lambda cb, with_mux=not auto: self.manager.render_preview_video(progress=cb, mux=with_mux),
             lambda result, is_auto=auto: self._on_preview_rendered(result, auto=is_auto),
         )
 
@@ -1035,15 +1051,23 @@ class MainWindow(QMainWindow):
         video_path = info.get("video_path") or (video.path if video is not None else info["path"])
         audio_only = bool(info.get("audio_only"))
         audio_path = info.get("audio_path") or (info["path"] if audio_only else None)
-        self.center.preview.load(
-            video_path,
-            audio_path=audio_path,
-            label="Mix preview (audio only)" if audio_only else "Sound design preview",
-            autoplay=True,
-            duration_ms=int(round(float(info.get("duration", 0.0)) * 1000)),
-            audio_only=audio_only,
-            start_ms=resume_ms,
-        )
+        label = "Mix preview (audio only)" if audio_only else "Sound design preview"
+        self._cancel_pending_seek()
+        swapped = False
+        if auto and not audio_only:
+            # Chỉ đổi WAV bản mix, giữ nguyên khung hình/reader đang mở → không
+            # "load lại" video, không nháy hình khi nghe lại sau mỗi lần chỉnh sửa.
+            swapped = self.center.preview.swap_audio(audio_path, label=label, start_ms=resume_ms, autoplay=True)
+        if not swapped:
+            self.center.preview.load(
+                video_path,
+                audio_path=audio_path,
+                label=label,
+                autoplay=True,
+                duration_ms=int(round(float(info.get("duration", 0.0)) * 1000)),
+                audio_only=audio_only,
+                start_ms=resume_ms,
+            )
         self._refresh_reports()
         if not auto:
             self.center.tabs.setCurrentIndex(2)
@@ -1185,7 +1209,16 @@ class MainWindow(QMainWindow):
         t = max(0.0, min(float(t), duration) if duration else max(0.0, float(t)))
         self._playhead = t
         self.bottom.set_playhead(t)
-        self.center.preview.seek(int(round(t * 1000)))
+        self._pending_seek_ms = int(round(t * 1000))
+        if not self._seek_timer.isActive():
+            self._seek_timer.start()
+
+    def _flush_pending_seek(self) -> None:
+        ms = self._pending_seek_ms
+        self._pending_seek_ms = None
+        if ms is None:
+            return
+        self.center.preview.seek(int(ms))
 
     def _on_scene_selected(self, start: float) -> None:
         self._on_seek_requested(start)

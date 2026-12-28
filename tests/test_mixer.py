@@ -134,6 +134,54 @@ class MixerTests(unittest.TestCase):
         self.assertEqual(silent.active_stems, {})
         self.assertIsNone(silent.loudness["integrated_lufs"])
 
+    def test_stem_cache_reuses_unchanged_tracks(self):
+        """Editing preview: unchanged track stems are reused; only the edited track re-renders."""
+        from app.core.models import find_track
+
+        def counting(renderer, calls):
+            original = renderer.render_track
+
+            def spy(track, approved):
+                calls.append(track.id)
+                return original(track, approved)
+
+            renderer.render_track = spy
+            return renderer
+
+        mixer.clear_stem_cache()
+        try:
+            calls: list[str] = []
+            base = counting(mixer.AudioRenderer(self.project, self.cfg), calls).render()
+            self.assertTrue(calls)  # cold cache renders every track with content
+            self.assertIn("A3", base.active_stems)
+
+            # only a mute changes → no track needs re-rendering at all
+            find_track(self.project.design, "A3").muted = True
+            calls.clear()
+            muted = counting(mixer.AudioRenderer(self.project, self.cfg), calls).render()
+            self.assertEqual(calls, [])
+            self.assertNotIn("A3", muted.active_stems)
+            self.assertIn("A4", muted.active_stems)
+            self.assertTrue(np.allclose(muted.stems["A3"], base.stems["A3"]))
+
+            # editing one clip on A4 → only the A4 stem is re-rendered
+            find_track(self.project.design, "A3").muted = False
+            clip = next(c for c in self.project.design.clips if c.track == "A4")
+            clip.gain_db -= 3.0
+            calls.clear()
+            edited = counting(mixer.AudioRenderer(self.project, self.cfg), calls).render()
+            self.assertEqual(calls, ["A4"])
+            self.assertTrue(np.allclose(edited.stems["A3"], base.stems["A3"]))
+            self.assertFalse(np.allclose(edited.stems["A4"], base.stems["A4"]))
+
+            # the cached result is identical to a fresh (uncached) render
+            mixer.clear_stem_cache()
+            fresh = mixer.render_project(self.project, self.cfg)
+            self.assertTrue(np.allclose(edited.mix, fresh.mix, atol=1e-5))
+            self.assertEqual(edited.loudness, fresh.loudness)
+        finally:
+            mixer.clear_stem_cache()
+
     def test_pending_and_rejected_clips_are_not_rendered(self):
         self.project.design.clips[-1].status = "proposed"
         result = mixer.render_project(self.project, self.cfg)

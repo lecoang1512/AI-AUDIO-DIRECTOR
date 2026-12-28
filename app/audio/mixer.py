@@ -20,6 +20,7 @@ Stems are post-fader/post-automation/post-ducking, pre-mastering.
 from __future__ import annotations
 
 import time
+from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -44,6 +45,43 @@ from app.core.util import file_fingerprint, run_with_progress, sha256_text
 
 PROCESSED_DIALOGUE_SOURCE = SOURCE_KIND_VIDEO_AUDIO_PROCESSED
 DUCKED_ROLES = ("music", "ambient", "cinematic", "sfx")
+
+# ---- per-track stem cache --------------------------------------------------
+# Editing one clip (or toggling M/S on the timeline) triggers a preview re-render.
+# Track stems are pure functions of (track settings, clips on the track, source
+# files, voice settings, video) so unchanged tracks are reused from this bounded
+# in-memory LRU cache instead of being decoded and re-rendered every time.
+_STEM_CACHE: "OrderedDict[str, tuple[np.ndarray, dict]]" = OrderedDict()
+_STEM_CACHE_BUDGET_BYTES = 192 * 1024 * 1024
+_stem_cache_bytes = 0
+
+
+def clear_stem_cache() -> None:
+    """Drop all cached track stems (used by tests and when memory should be freed)."""
+    global _stem_cache_bytes
+    _STEM_CACHE.clear()
+    _stem_cache_bytes = 0
+
+
+def _stem_cache_get(key: str) -> Optional[tuple[np.ndarray, dict]]:
+    item = _STEM_CACHE.get(key)
+    if item is not None:
+        _STEM_CACHE.move_to_end(key)
+    return item
+
+
+def _stem_cache_put(key: str, audio: np.ndarray, stats: dict) -> None:
+    global _stem_cache_bytes
+    nbytes = int(audio.nbytes)
+    if nbytes <= 0 or nbytes > _STEM_CACHE_BUDGET_BYTES // 2:
+        return
+    if key in _STEM_CACHE:
+        _stem_cache_bytes -= int(_STEM_CACHE.pop(key)[0].nbytes)
+    _STEM_CACHE[key] = (audio.copy(), dict(stats))
+    _stem_cache_bytes += nbytes
+    while _stem_cache_bytes > _STEM_CACHE_BUDGET_BYTES and _STEM_CACHE:
+        _, (old_audio, _stats) = _STEM_CACHE.popitem(last=False)
+        _stem_cache_bytes -= int(old_audio.nbytes)
 
 
 class RenderError(RuntimeError):
@@ -215,6 +253,39 @@ class AudioRenderer:
     def _approved_clips(self) -> list[AudioClip]:
         return [c for c in self.design.clips if c.enabled and c.status == STATUS_APPROVED]
 
+    def _stem_cache_key(self, track: TrackInfo, approved: Sequence[AudioClip]) -> str:
+        """Content key for a track stem: same settings+clips+files → same stem."""
+        video = self.project.video
+        try:
+            vstat = Path(video.path).stat()
+            video_info = [str(video.path), int(vstat.st_size), int(vstat.st_mtime_ns)]
+        except OSError:
+            video_info = [str(video.path), 0, 0]
+        clips: list[list[Any]] = []
+        for clip in approved:
+            if clip.track != track.id:
+                continue
+            src_stat = None
+            if clip.source_path:
+                try:
+                    cstat = Path(clip.source_path).stat()
+                    src_stat = [int(cstat.st_size), int(cstat.st_mtime_ns)]
+                except OSError:
+                    src_stat = None
+            clips.append([
+                clip.id, clip.asset_id, clip.source_path, src_stat, clip.source_kind,
+                clip.start, clip.duration, clip.in_point, clip.gain_db,
+                clip.fade_in, clip.fade_out, clip.fade_curve, clip.pitch_semitones,
+                clip.pan, clip.loop, clip.loop_crossfade,
+            ])
+        payload = {
+            "sr": self.sr, "n": self.n, "video": video_info,
+            "voice": to_dict(self.design.voice),
+            "track": [track.id, track.role, track.gain_db, [[p.time, p.gain_db] for p in track.automation]],
+            "clips": clips,
+        }
+        return sha256_text("stem-v1", payload)
+
     def _validate_sources(self, approved: Sequence[AudioClip]) -> None:
         missing = [
             f"{c.name or c.id} ({c.source_path})"
@@ -294,10 +365,23 @@ class AudioRenderer:
         tracks = design.tracks
         for i, track in enumerate(tracks):
             run_with_progress(self.progress, 8 + int(57 * i / max(1, len(tracks))), f"Rendering {track.name}…")
+            track_clips = [c for c in approved if c.track == track.id]
+            if not track_clips:  # nothing on this track → no stem at all
+                continue
+            cache_key = self._stem_cache_key(track, track_clips)
+            cached = _stem_cache_get(cache_key)
+            if cached is not None:
+                buf, stats = cached[0], dict(cached[1])
+                if np.any(buf):
+                    stems[track.id] = buf
+                    stem_loudness[track.id] = stats
+                continue
             buf = self.render_track(track, approved)
             if np.any(buf):
                 stems[track.id] = buf
-                stem_loudness[track.id] = loudness.measure(buf, self.sr, with_true_peak=False)
+                stats = loudness.measure(buf, self.sr, with_true_peak=False)
+                stem_loudness[track.id] = stats
+                _stem_cache_put(cache_key, buf, stats)
 
         run_with_progress(self.progress, 68, "Ducking and balancing…")
         solo_ids = {t.id for t in tracks if t.solo}

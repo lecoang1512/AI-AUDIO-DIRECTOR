@@ -27,12 +27,16 @@ editing, regeneration and the export outputs.
 > chỉnh”, choose 480p / 720p / 1080p / 1440p / 2160p (4K) and drag the bitrate
 > slider from 10 to 80 Mbps.
 >
-> **UI note (v0.4.8):** when the SFX library has no matching sound for a context
-> moment, the SFX designer **synthesises it by code** (whoosh/swipe/riser,
-> impact/boom/hit, pop/click/boing/chime/glitch, thud, suspense/swell). Synth
-> clips appear on A4/A6 named “<recipe> (tự tổng hợp)”, are cached in
-> `~/.ai_audio_director/generated/sfx/` and copied to `Assets/` on export. The
-> switch is in Settings → Paths & Data → “Hiệu ứng âm thanh (SFX)” (on by default).
+> **UI note (v0.5.0):** **every SFX is synthesised by code from the context** —
+> the Audio Library is no longer searched for SFX (it is still used for music A3
+> and ambience A5). Recipes: whoosh/swipe/riser, impact/boom/hit,
+> pop/click/boing/chime/glitch, thud, suspense/swell. Clips on A4/A6 are named
+> “<recipe> (tự tổng hợp)”, cached in `~/.ai_audio_director/generated/sfx/` and
+> copied to `Assets/` on export. SFX placement is denser (emotion changes,
+> transcript emphasis, motion peaks, ×2 budget, rhythm-fill accents) and never
+> overlaps on the same track. Preview after edits swaps only the mix WAV (no
+> video reload); stem caching makes re-renders much faster; you can press & drag
+> the playhead anywhere on the timeline.
 
 ## 1. Desktop application
 
@@ -57,8 +61,8 @@ Start: `python -m app.main` (optionally pass a `.aadproj` file to open it).
    *Scenes* tab and the *Report* tab. Without AI providers the analysis mode is
    `heuristic` (offline).
 3. Choose **Preset** and **Mode** in the right panel, then **Generate Sound
-   Design** (`F6`). SFX moments without a matching library asset are synthe-
-   sised by code from the context (see the v0.4.8 note above) instead of skipped.
+   Design** (`F6`). Every SFX is synthesised by code from the context (see the
+   v0.5.0 note above); the library is used only for music and ambience.
    - *Auto mode*: all generated clips are approved.
    - *Director mode*: generated clips are `proposed` (dashed border + `?` on the
      timeline). Open the **Recommendations** tab, tick what you want and press
@@ -85,8 +89,8 @@ Start: `python -m app.main` (optionally pass a `.aadproj` file to open it).
   in-point).
 - **Zoom**: `Ctrl` + mouse wheel, or the Zoom slider. **Scroll**: mouse wheel or
   scrollbar.
-- **Seek**: click/drag on the ruler; clicking a scene row or the preview slider
-  also seeks.
+- **Seek**: press & drag anywhere on the timeline (ruler, playhead line, clips
+  or empty area); clicking a scene row or the preview slider also seeks.
 - **Mute / Solo**: the **M** / **S** buttons in each track header. **M** on **A1 or
   A2** mutes/unmutes the video's original voice as a group (both tracks) — a red
   **M** means the track is off; **S** plays only that track. After Generate (and
